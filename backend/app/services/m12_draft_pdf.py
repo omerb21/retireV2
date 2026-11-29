@@ -123,6 +123,57 @@ def render_pdf(doc: dict) -> bytes:
               [[_he(d["component"]),_he(d["action"]),
                 _money(d["declared_amount"]),_he(d["validation_state"])] for d in scenario["decisions"]])
     if not doc["scenarios"]: story.append(_p("אין חלופות פעילות."))
+    unified = doc.get("unified_financial_results")
+    if unified:
+        section("תוצאות מאוחדות לחלופה - אומדן וראיות בלבד")
+        story.append(_p("גרסת חלופה: " + str(unified["scenario_version"])))
+        names = {
+            "pension_gross": "תחזית קצבה ברוטו",
+            "capital": "הקרנת הון עצמאי",
+            "severance": "פיצויים ומענקים",
+            "fixation_tax": "קיבוע זכויות ומס",
+            "monthly_cashflow": "תזרים ברוטו חודשי",
+            "scenario_comparison": "השוואת חלופות",
+        }
+        state_labels = {
+            "BLOCKED": "חסום", "NOT_REQUESTED": "לא התבקש",
+            "NONBINDING_ESTIMATE": "אומדן לא מחייב",
+            "NONBINDING_GROSS": "ברוטו לא מחייב",
+            "NONBINDING_PROJECTION": "הקרנה לא מחייבת",
+        }
+        result_rows = []
+        for key, label in names.items():
+            cell = unified["domains"][key]
+            numeric = "לא הוכרה תוצאה מספרית"
+            value = cell.get("result")
+            if key == "pension_gross" and isinstance(value, dict):
+                amount = value.get("monthly_pension_gross_total_ils")
+                if amount is not None:
+                    numeric = _money(amount) + " ברוטו לחודש"
+            if key == "capital" and isinstance(value, dict):
+                projection = value.get("projection")
+                if isinstance(projection, dict):
+                    numeric = "הוקרנו " + str(len(projection.get("projected_sources", []))) + " נכסים עצמאיים"
+            if key == "monthly_cashflow" and isinstance(value, dict):
+                numeric = "שורות תזרים: " + str(len(value.get("monthly_rows", [])))
+            result_rows.append([label, state_labels[cell["state"]], numeric])
+        result_rows.append(["הכנסה נטו", "חסום", "לא חושב מס מלא"])
+        table(["תחום", "מצב", "תוצאה"], result_rows)
+        for key, label in names.items():
+            reasons = unified["domains"][key].get("blockers", [])
+            if reasons:
+                story.append(_p(label + " - סיבות חסימה: " + ", ".join(reasons), 8))
+        net_reasons = unified["net_income"].get("blockers", [])
+        if net_reasons:
+            story.append(_p("הכנסה נטו - סיבות חסימה: " + ", ".join(net_reasons), 8))
+        severance_planning = unified["domains"]["severance"].get("planning")
+        if severance_planning:
+            section("בחירות פיצויים בתכנון - ללא אישור תשלום או פטור")
+            table(["סוג מקור", "בחירה", "סכום מתוכנן", "מצב"], [
+                [row["source_kind"], row["choice"], _money(row["planned_amount_ils"]), row["state"]]
+                for row in severance_planning.get("choices", [])
+            ])
+        story.append(_p("זהו נספח תכנוני. אינו מהווה אישור מוסדי, אישור רשות המסים או תוכנית סופית."))
     section("הנחות המתכנן")
     for a in doc["assumptions"]: story.append(_p(a["title"]+": "+a["value"]))
     if not doc["assumptions"]: story.append(_p("לא תועדו הנחות."))
@@ -131,7 +182,10 @@ def render_pdf(doc: dict) -> bytes:
     if not doc["missing_information"]: story.append(_p("לא נרשם מידע חסר; אין בכך אישור לשלמות התיק."))
     section("אזהרות")
     for warning in doc["warnings"]: story.append(_p("• "+warning))
-    story.append(_p("לא חושבו בדוח קצבאות, מס, פטורים, תזרים או תשואות.",8))
+    if not unified:
+        story.append(_p("לא חושבו בדוח קצבאות, מס, פטורים, תזרים או תשואות.",8))
+    else:
+        story.append(_p("לא חושבו בדוח מס אישי מלא, נטו או פטורים חדשים.",8))
     layout.build(story)
     pdf=stream.getvalue()
     if not pdf.startswith(b"%PDF") or len(pdf)<600: raise RuntimeError("M12_PDF_INVALID")

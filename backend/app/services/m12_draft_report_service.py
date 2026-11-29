@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import select
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.models.client import Client
 from app.models.pension_product import PensionProduct
@@ -12,6 +13,137 @@ from app.models.missing_data_item import MissingDataItem
 from app.models.scenario_draft import ScenarioDraft, ScenarioDraftDecision
 from app.models.m11_preferred_scenario import M11PreferredScenarioRevision
 from app.services.scenario_draft_service import DraftError
+
+
+def build_with_unified_financial_evidence(db: Session, client_id: int) -> dict:
+    """M12 preview and admitted results from one PG read-only snapshot.
+
+    The existing M12 endpoint owns the request's transaction. Establish its
+    snapshot *before* any data reads, and use the existing engine binding
+    extension in that session, never a second financial calculation route.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        raise DraftError("M12_UNIFIED_REQUIRES_POSTGRESQL", 409)
+    db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+    with db.no_autoflush:
+        draft = build(db, client_id)
+        preferred = draft.get("preferred")
+        if not preferred or preferred.get("outdated"):
+            return draft
+        selected = [r for r in draft["scenarios"] if r["preferred"]]
+        if len(selected) != 1:
+            return draft
+        from app.services.scenario_snapshot_candidate_service import _build_pair_in_snapshot
+        from app.services.scenario_snapshot_candidate_service import ScenarioSnapshotError
+        from app.services.scenario_unified_engine_binding_service import _assemble_bound
+        scenario_id = selected[0]["scenario_id"]
+        try:
+            bound = _build_pair_in_snapshot(
+                db, client_id, scenario_id, None,
+                snapshot_extension=lambda db_, pair: _assemble_bound(
+                    db_, pair, client_id, scenario_id,
+                    start_month=None, end_month=None,
+                ),
+            )
+        except ScenarioSnapshotError:
+            draft["warnings"].append(
+                "לא ניתן לאמת את תמונת החישוב המאוחדת. מוצגים נתוני טיוטה בלבד."
+            )
+            return draft
+        return attach_unified_financial_evidence(draft, bound)
+
+
+def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
+    """Render an already verified unified snapshot as a *draft* M12 appendix.
+
+    Never execute engines or turn blocked/null domains into zero. The caller
+    must obtain `bound` from the existing unified read-only snapshot owner.
+    An unrelated client or stale preferred scenario cannot be attached.
+    """
+    from copy import deepcopy
+    from app.services.scenario_unified_engine_binding_service import (
+        CONTRACT as BINDING_CONTRACT,
+    )
+    from app.services.scenario_unified_result_service import (
+        CONTRACT as BASE_CONTRACT, FINANCIAL_DOMAINS,
+    )
+
+    identity = bound.get("identity", {})
+    base = bound.get("base", {})
+    preferred = draft.get("preferred")
+    candidates = [row for row in draft.get("scenarios", []) if row.get("preferred")]
+    if (bound.get("schema_version") != BINDING_CONTRACT
+            or base.get("schema_version") != BASE_CONTRACT
+            or identity != base.get("identity")
+            or type(identity.get("scenario_version")) is not int
+            or identity.get("scenario_status") != "draft"
+            or not preferred or preferred.get("outdated")
+            or len(candidates) != 1
+            or candidates[0].get("version") != identity["scenario_version"]
+            or candidates[0].get("version") != preferred.get("version_at_selection")
+            or candidates[0].get("scenario_id") != identity.get("scenario_id")
+            or not isinstance(bound.get("result_fingerprint"), str)
+            or len(bound["result_fingerprint"]) != 64
+            or set(bound.get("domain_results", {})) != set(FINANCIAL_DOMAINS)):
+        raise DraftError("M12_UNIFIED_SNAPSHOT_IDENTITY_OR_VERSION_INVALID", 409)
+
+    domains = {}
+    for name in FINANCIAL_DOMAINS:
+        source = bound["domain_results"][name]
+        state = source.get("state")
+        if state not in {"BLOCKED", "NOT_REQUESTED", "NONBINDING_ESTIMATE",
+                         "NONBINDING_GROSS", "NONBINDING_PROJECTION"}:
+            raise DraftError("M12_UNIFIED_DOMAIN_STATE_INVALID", 409)
+        positive = state.startswith("NONBINDING_")
+        if ((source.get("result") is None) == positive
+                or (source.get("result_fingerprint") is None) == positive
+                or source.get("professional_authority") is not False):
+            raise DraftError("M12_UNIFIED_DOMAIN_EVIDENCE_INVALID", 409)
+        domains[name] = {
+            "state": state,
+            "result": deepcopy(source["result"]) if positive else None,
+            "result_fingerprint": source.get("result_fingerprint"),
+            "producer_contract": source.get("producer_contract"),
+            "blockers": deepcopy(source.get("blockers", [])),
+            "professional_authority": False,
+        }
+        if name == "severance" and isinstance(source.get("planning"), dict):
+            planning = source["planning"]
+            if (planning.get("client_id") != identity.get("client_id")
+                    or planning.get("scenario_id") != identity.get("scenario_id")
+                    or planning.get("scenario_version") != identity.get("scenario_version")
+                    or planning.get("execution_allowed") is not False):
+                raise DraftError("M12_SEVERANCE_PLANNING_IDENTITY_INVALID", 409)
+            domains[name]["planning"] = deepcopy(planning)
+        if name == "fixation_tax" and isinstance(source.get("readiness"), dict):
+            readiness = source["readiness"]
+            if (readiness.get("client_id") != identity.get("client_id")
+                    or readiness.get("scenario_id") != identity.get("scenario_id")
+                    or readiness.get("scenario_version") != identity.get("scenario_version")
+                    or readiness.get("execution_allowed") is not False):
+                raise DraftError("M12_FIXATION_READINESS_IDENTITY_INVALID", 409)
+            domains[name]["readiness"] = {
+                "readiness_state": readiness.get("readiness_state"),
+                "readiness_fingerprint": readiness.get("readiness_fingerprint"),
+                "blockers": deepcopy(readiness.get("blockers", [])),
+            }
+    out = deepcopy(draft)
+    out["unified_financial_results"] = {
+        "scenario_id": identity["scenario_id"],
+        "scenario_version": identity["scenario_version"],
+        "result_fingerprint": bound["result_fingerprint"],
+        "domains": domains,
+        "net_income": {
+            "state": "BLOCKED", "result": None,
+            "blockers": deepcopy(bound.get("net_income", {}).get("blockers", [])),
+        },
+    }
+    out["calculation_traceability"] = "unified_snapshot_draft_only"
+    out["draft"] = True
+    out["warnings"].append(
+        "תוצאות תכנון מאוחדות, שאינן אישור מוסדי או תוכנית פרישה סופית."
+    )
+    return out
 
 
 def _value(value):
@@ -120,6 +252,7 @@ def build(db: Session, client_id: int) -> dict:
             "frequency": e.frequency, "verification": e.verification_state,
         } for e in expenses],
         "scenarios": [{
+            "scenario_id": s.scenario_id,
             "name": s.name, "version": s.version, "status": s.status,
             "preferred": bool(history and history.scenario_id == s.scenario_id),
             "decisions": sorted(decisions_by_scenario[s.scenario_id],

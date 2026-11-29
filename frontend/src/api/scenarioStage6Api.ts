@@ -137,6 +137,8 @@ export interface ScenarioMonthlyComparison {
     scenario_a_gross_income_ils: string | null;
     scenario_b_gross_income_ils: string | null;
     scenario_b_minus_a_gross_ils: string | null;
+    scenario_a_representative_gross_income_ils?: string | null;
+    scenario_b_representative_gross_income_ils?: string | null;
     target_comparison_state: "COMPLETE" | "BLOCKED";
     target_gross_income_ils: string | null;
     scenario_a_minus_target_gross_ils: string | null;

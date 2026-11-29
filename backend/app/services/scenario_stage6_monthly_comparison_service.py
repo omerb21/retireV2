@@ -281,6 +281,57 @@ def _price_comparability_blockers(*, client_id: int, target_result: dict,
     return sorted(reasons)
 
 
+def _representative_at_target(cashflow: dict, target_date: str) -> tuple[str | None, list[dict], list[str]]:
+    """Full monthly run-rate at the target date, never an actual partial-month payment.
+
+    Only sources active on the precise target date qualify. Their admitted monthly
+    amounts are used without proration, indexation, or extrapolation.
+    """
+    at = date.fromisoformat(target_date)
+    contributions: list[dict] = []
+    blockers: set[str] = set()
+    for source in cashflow["sources"]:
+        start = date.fromisoformat(source["start_date"]) if source["start_date"] else None
+        end = date.fromisoformat(source["end_date"]) if source["end_date"] else None
+        if start is None:
+            blockers.add("STAGE6_COMPARISON_REPRESENTATIVE_START_UNRESOLVED")
+            continue
+        if start > at or (end is not None and end < at):
+            continue
+        if source["source_state"] != "READY":
+            blockers.add("STAGE6_COMPARISON_REPRESENTATIVE_SOURCE_NOT_READY")
+            continue
+        contributions.append({
+            "source_id": source["source_id"],
+            "source_kind": source["source_kind"],
+            "amount_monthly_gross_ils": source["monthly_amount_gross_ils"],
+            "contribution_state": (
+                "CALCULATED" if source["source_kind"] == "CALCULATED_PENSION" else "KNOWN"
+            ),
+        })
+    if blockers or not contributions:
+        return None, [], sorted(blockers or {"STAGE6_COMPARISON_REPRESENTATIVE_NO_SOURCES"})
+    with localcontext() as context:
+        context.prec = max(len(item["amount_monthly_gross_ils"]) for item in contributions) + len(str(len(contributions))) + 5
+        amount = sum((Decimal(item["amount_monthly_gross_ils"]) for item in contributions), Decimal("0.00"))
+    return format(amount, ".2f"), contributions, []
+
+
+def _representative_price_blockers(*, cashflow_a: dict, cashflow_b: dict,
+                                   contributions_a: list[dict], contributions_b: list[dict],
+                                   target_month: str, **kwargs) -> list[str]:
+    # Existing price authority evaluates contributions from a cashflow row.
+    # Use a local projection; never alter sealed evidence or a database record.
+    projections = []
+    for cashflow, contributions in ((cashflow_a, contributions_a), (cashflow_b, contributions_b)):
+        projection = {**cashflow, "monthly_rows": [
+            {**row, "contributions": contributions} if row["month"] == target_month else row
+            for row in cashflow["monthly_rows"]
+        ]}
+        projections.append(projection)
+    return _price_comparability_blockers(cashflows=tuple(projections), month=target_month, **kwargs)
+
+
 def _compose(*, client_id: int, scenario_a_id: str, scenario_a_version: int,
              scenario_b_id: str, scenario_b_version: int, start_month: str,
              end_month: str, cashflow_a: dict, cashflow_b: dict,
@@ -324,27 +375,55 @@ def _compose(*, client_id: int, scenario_a_id: str, scenario_a_version: int,
             amount_b = row_b["gross_income_total_ils"]
             difference = _subtract(amount_b, amount_a)
         target_amount = gap_a = gap_b = None
+        representative_a = representative_b = None
         goal_state = "BLOCKED"
         if target["target_state"] == "GROSS_NOMINAL_TARGET_MONTH_ONLY":
             target_month = target["retirement_target_date"][:7]
-            if row_a["month"] == target_month and complete:
-                price_blockers = _price_comparability_blockers(
-                    client_id=client_id, target_result=target_result,
-                    cashflows=(cashflow_a, cashflow_b), basis_result=basis_result,
-                    month=row_a["month"], scenario_price_decisions=scenario_price_decisions,
+            if row_a["month"] == target_month:
+                permitted_partial = "STAGE6_CASHFLOW_PARTIAL_MONTH_PRORATION_UNDEFINED"
+                unrecognized = [code for row in (row_a, row_b) for code in row["blocker_codes"]
+                                if not code.endswith(":" + permitted_partial)]
+                if unrecognized:
+                    blockers.append("STAGE6_COMPARISON_TARGET_MONTH_INCOMPLETE")
+                    rows.append({
+                        "month": row_a["month"], "comparison_state": "COMPLETE" if complete else "BLOCKED",
+                        "scenario_a_gross_income_ils": amount_a,
+                        "scenario_b_gross_income_ils": amount_b,
+                        "scenario_b_minus_a_gross_ils": difference,
+                        "scenario_a_representative_gross_income_ils": None,
+                        "scenario_b_representative_gross_income_ils": None,
+                        "target_comparison_state": "BLOCKED", "target_gross_income_ils": None,
+                        "scenario_a_minus_target_gross_ils": None,
+                        "scenario_b_minus_target_gross_ils": None,
+                        "change_events": changes, "blocker_codes": sorted(set(blockers)),
+                    })
+                    continue
+                representative_a, contributions_a, reasons_a = _representative_at_target(
+                    cashflow_a, target["retirement_target_date"],
                 )
-                if price_blockers:
-                    blockers.extend(price_blockers)
+                representative_b, contributions_b, reasons_b = _representative_at_target(
+                    cashflow_b, target["retirement_target_date"],
+                )
+                if reasons_a or reasons_b:
+                    blockers.extend(reasons_a + reasons_b)
                 else:
-                    target_amount = target["monthly_amount_ils"]
-                    gap_a = _subtract(amount_a, target_amount)
-                    gap_b = _subtract(amount_b, target_amount)
-                    goal_state = "COMPLETE"
-                    target_complete = True
-            elif row_a["month"] != target_month:
-                blockers.append("STAGE6_COMPARISON_TARGET_OUTSIDE_COMPARABLE_MONTH")
+                    price_blockers = _representative_price_blockers(
+                    cashflow_a=cashflow_a, cashflow_b=cashflow_b,
+                    contributions_a=contributions_a, contributions_b=contributions_b,
+                    target_month=target_month,
+                    client_id=client_id, target_result=target_result,
+                    basis_result=basis_result, scenario_price_decisions=scenario_price_decisions,
+                    )
+                    if price_blockers:
+                        blockers.extend(price_blockers)
+                    else:
+                        target_amount = target["monthly_amount_ils"]
+                        gap_a = _subtract(representative_a, target_amount)
+                        gap_b = _subtract(representative_b, target_amount)
+                        goal_state = "COMPLETE"
+                        target_complete = True
             else:
-                blockers.append("STAGE6_COMPARISON_TARGET_MONTH_INCOMPLETE")
+                blockers.append("STAGE6_COMPARISON_TARGET_OUTSIDE_COMPARABLE_MONTH")
         else:
             blockers.extend(target["blocker_codes"])
         rows.append({
@@ -353,6 +432,8 @@ def _compose(*, client_id: int, scenario_a_id: str, scenario_a_version: int,
             "scenario_a_gross_income_ils": amount_a,
             "scenario_b_gross_income_ils": amount_b,
             "scenario_b_minus_a_gross_ils": difference,
+            "scenario_a_representative_gross_income_ils": representative_a,
+            "scenario_b_representative_gross_income_ils": representative_b,
             "target_comparison_state": goal_state,
             "target_gross_income_ils": target_amount,
             "scenario_a_minus_target_gross_ils": gap_a,

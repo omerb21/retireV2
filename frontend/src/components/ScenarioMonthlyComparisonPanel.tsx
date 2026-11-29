@@ -70,8 +70,13 @@ function validEnvelope(value: ScenarioMonthlyComparison, clientId: number,
     } else if (row.comparison_state !== "BLOCKED" || amounts.some(amount => amount !== null)) return false;
     const goalAmounts = [row.target_gross_income_ils, row.scenario_a_minus_target_gross_ils,
       row.scenario_b_minus_target_gross_ils];
+    const representative = [row.scenario_a_representative_gross_income_ils,
+      row.scenario_b_representative_gross_income_ils];
+    if (representative.some(amount => amount !== undefined && amount !== null
+        && (typeof amount !== "string" || !AMOUNT.test(amount)))) return false;
     return row.target_comparison_state === "COMPLETE"
       ? goalAmounts.every(amount => typeof amount === "string" && AMOUNT.test(amount))
+        && representative.every(amount => amount === undefined || typeof amount === "string")
       : row.target_comparison_state === "BLOCKED" && goalAmounts.every(amount => amount === null);
   });
   if (!validRows || !HASH.test(value.target.target_result_fingerprint)
@@ -229,7 +234,7 @@ export function ScenarioMonthlyComparisonPanel({ clientId, scenarios }: Props) {
           ? "ההשוואה חלקית; חודשים חסומים אינם מציגים סכומים השוואתיים."
           : "ההשוואה חסומה לכל הטווח."}</p>
       <p>{result.target.target_state === "GROSS_NOMINAL_TARGET_MONTH_ONLY"
-        ? "פער מול יעד ברוטו מאושר רק בחודש הפרישה, ורק כאשר כל מקורות ההכנסה הוכחו בני השוואה בבסיס המחירים."
+        ? "פער מול יעד ברוטו מחושב לפי הכנסה חודשית מייצגת במועד הפרישה, רק לאחר אימות בסיסי המחירים. זה אינו תשלום בפועל לחודש פרישה חלקי."
         : result.target.target_state === "NET_NOT_COMPARABLE"
           ? "יעד ההכנסה הוא נטו; ללא מנוע מס לא ניתן להשוות אותו לתזרים ברוטו."
           : result.target.target_state === "PRICE_BASIS_NOT_COMPARABLE"
@@ -238,17 +243,21 @@ export function ScenarioMonthlyComparisonPanel({ clientId, scenarios }: Props) {
       <div className="table-wrap"><table>
         <caption>{aName} מול {bName}</caption>
         <thead><tr><th>חודש</th><th>{aName} — ברוטו</th><th>{bName} — ברוטו</th>
-          <th>הפרש ב׳ פחות א׳</th><th>יעד ברוטו</th><th>{aName} מול יעד</th><th>{bName} מול יעד</th><th>שינוי במקורות</th><th>סטטוס</th></tr></thead>
+          <th>הפרש ב׳ פחות א׳</th><th>מייצגת {aName}</th><th>מייצגת {bName}</th><th>יעד ברוטו</th><th>{aName} מול יעד</th><th>{bName} מול יעד</th><th>שינוי במקורות</th><th>סטטוס</th></tr></thead>
         <tbody>{result.monthly_rows.map(row => <tr key={row.month}>
           <td>{row.month}</td>
           <td>{row.scenario_a_gross_income_ils === null ? "לא זמין" : `${row.scenario_a_gross_income_ils} ₪`}</td>
           <td>{row.scenario_b_gross_income_ils === null ? "לא זמין" : `${row.scenario_b_gross_income_ils} ₪`}</td>
           <td>{row.scenario_b_minus_a_gross_ils === null ? "לא זמין" : `${row.scenario_b_minus_a_gross_ils} ₪`}</td>
+          <td>{row.scenario_a_representative_gross_income_ils == null ? "לא זמין" : `${row.scenario_a_representative_gross_income_ils} ₪`}</td>
+          <td>{row.scenario_b_representative_gross_income_ils == null ? "לא זמין" : `${row.scenario_b_representative_gross_income_ils} ₪`}</td>
           <td>{row.target_gross_income_ils === null ? "לא בר־השוואה" : `${row.target_gross_income_ils} ₪`}</td>
           <td>{signed(row.scenario_a_minus_target_gross_ils)}</td>
           <td>{signed(row.scenario_b_minus_target_gross_ils)}</td>
           <td>{changes(row.change_events)}</td>
-          <td>{row.comparison_state !== "COMPLETE"
+          <td>{row.target_comparison_state === "COMPLETE" && row.comparison_state !== "COMPLETE"
+            ? "הכנסה מייצגת אומתה; התשלום בחודש החלקי לא חושב"
+            : row.comparison_state !== "COMPLETE"
             ? row.blocker_codes.map(code => blockerText[code] ?? code).join(" ")
             : row.target_comparison_state === "BLOCKED" && row.blocker_codes.length
               ? `פער מהיעד חסום: ${row.blocker_codes.map(code => blockerText[code] ?? code).join(" ")}`

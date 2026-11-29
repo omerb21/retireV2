@@ -150,6 +150,44 @@ def test_two_scenarios_compare_and_only_target_month_has_authoritative_gap():
     assert len(result["comparison_fingerprint"]) == 64
 
 
+def test_partial_retirement_month_keeps_actual_payment_blocked_but_compares_full_run_rate():
+    a = cashflow("a", 2)
+    b = cashflow("b", 3, ("7000.00", "7000.00"))
+    for value in (a, b):
+        value["sources"][0]["start_date"] = "2030-01-15"
+        value["monthly_rows"][0].update({
+            "cashflow_state": "BLOCKED", "contributions": [],
+            "known_income_subtotal_ils": "0.00", "calculated_pension_subtotal_ils": "0.00",
+            "gross_income_total_ils": None,
+            "blocker_codes": ["income:1:STAGE6_CASHFLOW_PARTIAL_MONTH_PRORATION_UNDEFINED"],
+        })
+        value["cashflow_state"] = "PARTIAL"
+        value["blocker_codes"] = ["income:1:STAGE6_CASHFLOW_PARTIAL_MONTH_PRORATION_UNDEFINED"]
+        reseal_cashflow(value)
+    t = target()
+    t["target"]["retirement_target_date"] = "2030-01-15"
+    t["retirement_target_date"] = "2030-01-15"
+    t["target_semantic_fingerprint"] = target_service._semantic_fingerprint(t["target"])
+    t["target_result_fingerprint"] = target_service._fingerprint({
+        "contract": target_service.RESULT_CONTRACT,
+        **{key: val for key, val in t.items() if key != "target_result_fingerprint"},
+    })
+    result = compare(a=a, b=b, t=t, _snapshot_reader=reader(a, b, t))
+    row = result["monthly_rows"][0]
+    assert row["comparison_state"] == "BLOCKED"
+    assert row["scenario_a_gross_income_ils"] is None
+    assert row["scenario_a_representative_gross_income_ils"] == "5000.00"
+    assert row["scenario_b_representative_gross_income_ils"] == "7000.00"
+    assert row["target_comparison_state"] == "COMPLETE"
+    assert row["scenario_a_minus_target_gross_ils"] == "-1500"
+
+
+def test_unrelated_partial_month_blocker_does_not_unlock_representative_goal():
+    result = compare(a=cashflow("a", 2, blocked="2030-01"))
+    assert result["monthly_rows"][0]["target_comparison_state"] == "BLOCKED"
+    assert result["monthly_rows"][0]["scenario_a_representative_gross_income_ils"] is None
+
+
 def test_matching_explicit_authority_is_required_for_positive_target_gap():
     result = compare()
     assert result["target_comparison_state"] == "COMPLETE"

@@ -51,6 +51,36 @@ def _pack(identity, kind, facts, blockers):
     return document
 
 
+def _planned_component_capacity(caps, used):
+    """Describe hypothetical allocations without turning them into paid cash.
+
+    This is a source-capacity reconciliation, not a projection, withdrawal
+    admission or new financial engine. The original source balances remain
+    factual and are never mutated by scenario planning.
+    """
+    rows = []
+    for product_id, component_id in sorted(used):
+        capacity = caps[(product_id, component_id)]
+        allocated = used[(product_id, component_id)]
+        rows.append({
+            "product_id": product_id,
+            "component_id": component_id,
+            "capacity_ils": _money(capacity),
+            "planned_allocations_total_ils": _money(allocated),
+            "unallocated_source_capacity_ils": (
+                _money(capacity - allocated) if allocated <= capacity else None
+            ),
+            "capacity_state": (
+                "WITHIN_SOURCE_CAPACITY" if allocated <= capacity
+                else "BLOCKED_OVERALLOCATED"
+            ),
+            "amount_kind": "HYPOTHETICAL_UNALLOCATED_SOURCE_NOT_CASH",
+            "actual_payment_ils": None,
+            "verified_withdrawable_ils": None,
+        })
+    return rows
+
+
 def _capital(db, base):
     identity = base["identity"]
     client_id = identity["client_id"]
@@ -153,15 +183,7 @@ def _capital(db, base):
         "decisions": decisions,
         "canonical_assets": records,
         "capital_projection_basis_evidence": projection_evidence,
-        "source_components_consumed_once": [
-            {
-                "product_id": product_id,
-                "component_id": component_id,
-                "capacity_ils": _money(caps[(product_id, component_id)]),
-                "planned_allocations_total_ils": _money(total),
-            }
-            for (product_id, component_id), total in sorted(used.items())
-        ],
+        "source_components_consumed_once": _planned_component_capacity(caps, used),
         "capital_projection_contract": "canonical-pre-retirement-capital-projection-execution-v1",
         "scenario_projection_admission": "NOT_AVAILABLE",
     }, blockers)

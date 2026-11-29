@@ -92,7 +92,8 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
         source = bound["domain_results"][name]
         state = source.get("state")
         if state not in {"BLOCKED", "NOT_REQUESTED", "NONBINDING_ESTIMATE",
-                         "NONBINDING_GROSS", "NONBINDING_PROJECTION"}:
+                         "NONBINDING_GROSS", "NONBINDING_PROJECTION",
+                         "NONBINDING_TAX_SIMULATION"}:
             raise DraftError("M12_UNIFIED_DOMAIN_STATE_INVALID", 409)
         positive = state.startswith("NONBINDING_")
         if ((source.get("result") is None) == positive
@@ -133,6 +134,7 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
         "scenario_version": identity["scenario_version"],
         "result_fingerprint": bound["result_fingerprint"],
         "domains": domains,
+        "planning_cashflow_events": deepcopy(bound.get("planning_cashflow_events", [])),
         "net_income": {
             "state": "BLOCKED", "result": None,
             "blockers": deepcopy(bound.get("net_income", {}).get("blockers", [])),

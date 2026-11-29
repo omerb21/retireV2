@@ -7,6 +7,7 @@ versioned extension with nonbinding financial estimates only.
 from __future__ import annotations
 
 from copy import deepcopy
+from decimal import Decimal
 import hmac
 
 from app.services.scenario_input_manifest_service import _fingerprint
@@ -191,6 +192,15 @@ def _severance_planning_domain(base, evidence):
         raise ScenarioSnapshotError("SEVERANCE_PLANNING_IDENTITY_INVALID")
     rows = []
     seen = set()
+    component_capacity = {
+        row["component_id"]: Decimal(row["reported_balance_ils"])
+        for row in evidence["facts"]["pension_severance_component_candidates"]
+    }
+    other_allocations = {}
+    for row in base["decisions"]:
+        source = row["decision"]
+        key = source["component_id"]
+        other_allocations[key] = other_allocations.get(key, Decimal("0")) + Decimal(source["amount"])
     blockers = {"SEVERANCE_PLANNING_NOT_PROFESSIONALLY_ADMITTED",
                 *evidence["blockers"]}
     allowed_states = {
@@ -223,6 +233,23 @@ def _severance_planning_domain(base, evidence):
             blockers.add(item["state"])
         if "SEVERANCE_GRANT_COMPONENT_OVERLAP_UNRECONCILED" in evidence["blockers"]:
             choice_blockers.append("SEVERANCE_GRANT_COMPONENT_OVERLAP_UNRECONCILED")
+        remaining = None
+        planned_withdrawal = None
+        if (item["source_kind"] == "pension_component"
+                and item["state"] == "DRAFT_ONLY"
+                and "SEVERANCE_GRANT_COMPONENT_OVERLAP_UNRECONCILED" not in evidence["blockers"]
+                and item["source_id"] in component_capacity):
+            amount = (Decimal(item["planned_amount_ils"])
+                      if item["planned_amount_ils"] is not None else Decimal("0"))
+            balance = component_capacity[item["source_id"]]
+            rest = balance - amount - other_allocations.get(item["source_id"], Decimal("0"))
+            if rest >= 0:
+                remaining = format(rest, ".2f")
+                if item["choice"] == "PLANNED_WITHDRAWAL" and item["planned_amount_ils"] is not None:
+                    planned_withdrawal = item["planned_amount_ils"]
+            else:
+                blockers.add("SEVERANCE_COMPONENT_OVERALLOCATED")
+                choice_blockers.append("SEVERANCE_COMPONENT_OVERALLOCATED")
         rows.append({
             "source_kind": item["source_kind"],
             "source_id": item["source_id"],
@@ -239,6 +266,8 @@ def _severance_planning_domain(base, evidence):
             "tax_due_ils": None,
             "net_cashflow_ils": None,
             "withdrawable_capital_ils": None,
+            "hypothetical_source_remaining_ils": remaining,
+            "hypothetical_planned_withdrawal_ils": planned_withdrawal,
         })
     # Sorting also makes equivalent source selection ordering deterministic.
     rows.sort(key=lambda item: (item["source_kind"], item["source_id"]))
@@ -267,6 +296,121 @@ def _severance_planning_domain(base, evidence):
     # Preserve the approved blocked-domain shape and its null result fingerprint.
     domain["planning"] = planning
     return domain
+
+
+def _fixation_simulation(db, base, readiness):
+    """Use the admitted existing M07 engine, never an inferred tax bracket.
+
+    A valid scenario-specific admission can yield a nonbinding fixation
+    simulation. The result is neither personal income tax nor an official
+    determination, and cannot authorize net cashflow.
+    """
+    from app.services import scenario_fixation_admission_preparation_service as preparation
+    from app.services import scenario_fixation_admission_eligibility_service as eligibility
+    from app.services import scenario_fixation_admission_review_service as admission_review
+    from app.services.fixation_service import calculate_fixation_payload
+
+    identity = base["identity"]
+    client_id, scenario_id = identity["client_id"], identity["scenario_id"]
+    if base["blockers"]:
+        return _bound_domain(state="BLOCKED", blockers=["FIXATION_SCENARIO_BASE_NOT_CURRENT"])
+    prepared = preparation.prepare(db, client_id, scenario_id, current_readiness=readiness)
+    if prepared["state"] != "PREPARED" or not isinstance(prepared.get("candidate"), dict):
+        return _bound_domain(
+            state="BLOCKED", blockers=(prepared["incomplete_reasons"] +
+                                       prepared["blockers"] or ["FIXATION_SCENARIO_NOT_PREPARED"]),
+        )
+    eligible = eligibility.assess(db, client_id, scenario_id,
+                                  current_readiness=readiness)
+    if eligible["state"] != "ELIGIBLE_FOR_ADMISSION_REVIEW":
+        return _bound_domain(state="BLOCKED", blockers=[
+            item["code"] for item in eligible["reasons"]
+        ] or ["FIXATION_SCENARIO_NOT_ELIGIBLE"])
+    admitted = admission_review.review(
+        db, client_id, scenario_id,
+        expected_preparation_fingerprint=prepared["preparation_fingerprint"],
+        expected_eligibility_fingerprint=eligible["eligibility_fingerprint"],
+        current_readiness=readiness,
+    )
+    if admitted["state"] != "ADMITTED_FOR_REVIEW":
+        return _bound_domain(state="BLOCKED", blockers=[
+            item["code"] for item in admitted["reasons"]
+        ] or ["FIXATION_SCENARIO_ADMISSION_REJECTED"])
+    # The M07 admission layer has already checked this exact candidate and
+    # fingerprint. The canonical calculation API performs admission again.
+    # Never invoke an external CPI/indexation provider in this read snapshot.
+    try:
+        result = calculate_fixation_payload(
+            prepared["candidate"], client_id=client_id, db_session=db,
+            cbs_calculator=admission_review._external_validation_forbidden,
+            use_persisted_grants=False,
+        )
+    except admission_review._ExternalValidationAttempt:
+        return _bound_domain(
+            state="BLOCKED", blockers=["FIXATION_EXTERNAL_VALIDATION_REQUIRED"],
+        )
+    if result.status != "success":
+        return _bound_domain(state="BLOCKED", blockers=[
+            getattr(item, "code", "FIXATION_ENGINE_VALIDATION_FAILED")
+            for item in result.validation_errors
+        ] or ["FIXATION_ENGINE_NOT_SUCCESSFUL"])
+    native = result.model_dump(mode="json")
+    simulation = {
+        "contract": "SCENARIO_NONBINDING_FIXATION_SIMULATION_V1",
+        **{key: identity[key] for key in ("client_id", "scenario_id", "scenario_version")},
+        "manifest_fingerprint": base["manifest_fingerprint"],
+        "preparation_fingerprint": prepared["preparation_fingerprint"],
+        "eligibility_fingerprint": eligible["eligibility_fingerprint"],
+        "admission_review_fingerprint": admitted["admission_review_fingerprint"],
+        "readiness_fingerprint": readiness["readiness_fingerprint"],
+        "result_kind": "SIMULATION_NOT_TAX_AUTHORITY_APPROVAL",
+        "fixation_result": native,
+        "personal_income_tax_ils": None,
+        "net_income_ils": None,
+        "tax_authority_approval": None,
+    }
+    return _bound_domain(
+        state="NONBINDING_TAX_SIMULATION", result=simulation,
+        fingerprint=_fingerprint(simulation),
+        producer="M07_FIXATION_ENGINE_EXISTING", blockers=[],
+    )
+
+
+def _planned_cashflow_events(base, domains):
+    """Dated hypothetical events, *not* admitted cashflow contributions."""
+    events = []
+    for entry in base["decisions"]:
+        decision = entry["decision"]
+        if decision["action"] != "capital_asset":
+            continue
+        events.append({
+            "source_kind": "SCENARIO_CAPITAL_DECISION",
+            "decision_id": decision["decision_id"],
+            "event_date": decision["effective_date"],
+            "hypothetical_amount_ils": decision["amount"],
+            "source_fingerprint": entry["dependency_fingerprint"],
+            "state": "PLANNED_NOT_ADMITTED" if entry["source_state"] == "CURRENT_STRUCTURAL_ONLY"
+            else "BLOCKED_SOURCE_STALE",
+            "cashflow_contribution_ils": None,
+            "actual_payment_ils": None,
+        })
+    for row in domains["severance"]["planning"]["choices"]:
+        if row["choice"] != "PLANNED_WITHDRAWAL":
+            continue
+        events.append({
+            "source_kind": "SCENARIO_SEVERANCE_CHOICE",
+            "decision_id": row["source_id"],
+            "event_date": None,  # No date may be invented from a grant record.
+            "hypothetical_amount_ils": row["hypothetical_planned_withdrawal_ils"],
+            "source_fingerprint": row["source_fingerprint"],
+            "state": "PLANNED_DATE_MISSING" if row["hypothetical_planned_withdrawal_ils"]
+            else "BLOCKED_PROFESSIONAL_EVIDENCE",
+            "cashflow_contribution_ils": None,
+            "actual_payment_ils": None,
+        })
+    return sorted(events, key=lambda item: (
+        item["source_kind"], item["decision_id"], item["event_date"] or "",
+    ))
 
 
 def _assemble_bound(db, pair, client_id, scenario_id, *, start_month, end_month):
@@ -302,6 +446,19 @@ def _assemble_bound(db, pair, client_id, scenario_id, *, start_month, end_month)
     domains["fixation_tax"]["blockers"] = sorted(set(
         domains["fixation_tax"]["blockers"] + readiness["blockers"]
     ))
+    simulation = _fixation_simulation(db, base, readiness)
+    if simulation["state"] == "NONBINDING_TAX_SIMULATION":
+        domains["fixation_tax"].update({
+            "state": simulation["state"],
+            "result": simulation["result"],
+            "result_fingerprint": simulation["result_fingerprint"],
+            "producer_contract": simulation["producer_contract"],
+            "blockers": [],
+        })
+    else:
+        domains["fixation_tax"]["blockers"] = sorted(set(
+            domains["fixation_tax"]["blockers"] + simulation["blockers"]
+        ))
     if (start_month is None and end_month is None):
         domains["monthly_cashflow"] = _bound_domain(
             state="NOT_REQUESTED", blockers=["CASHFLOW_HORIZON_NOT_SUPPLIED"],
@@ -319,6 +476,7 @@ def _assemble_bound(db, pair, client_id, scenario_id, *, start_month, end_month)
         "identity": deepcopy(base["identity"]),
         "domain_results": {k: domains[k] for k in FINANCIAL_DOMAINS},
         "financial_evidence": financial_evidence,
+        "planning_cashflow_events": _planned_cashflow_events(base, domains),
         "net_income": _bound_domain(
             state="BLOCKED", blockers=["NET_TAX_EXECUTION_NOT_AUTHORIZED"],
         ),

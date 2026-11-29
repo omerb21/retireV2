@@ -320,9 +320,11 @@ def project_approval(db, client_id: int, scenario_id: str, readiness: dict) -> d
     }
 
 
-def read(db, client_id: int, scenario_id: str) -> dict:
+def read(db, client_id: int, scenario_id: str, *, current_readiness=None) -> dict:
     _scenario(db, client_id, scenario_id)
-    return project_approval(db, client_id, scenario_id, _current(db, client_id, scenario_id))
+    return project_approval(db, client_id, scenario_id,
+                            current_readiness if current_readiness is not None
+                            else _current(db, client_id, scenario_id))
 
 
 def history(db, client_id: int, scenario_id: str) -> list[dict]:

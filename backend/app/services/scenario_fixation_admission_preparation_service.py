@@ -34,8 +34,9 @@ def _one(decisions, group):
     return rows[0] if len(rows) == 1 else None
 
 
-def prepare(db, client_id: int, scenario_id: str) -> dict:
-    review = approval.read(db, client_id, scenario_id)
+def prepare(db, client_id: int, scenario_id: str, *, current_readiness=None) -> dict:
+    review = approval.read(db, client_id, scenario_id,
+                           current_readiness=current_readiness)
     decisions = review["decisions"]
     controls = review.get("admission_controls")
     incomplete, blocked = set(), set()

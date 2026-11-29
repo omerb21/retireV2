@@ -81,9 +81,10 @@ def _selected_eligibility_date(review: dict[str, Any]) -> date | None:
         return None
 
 
-def assess(db, client_id: int, scenario_id: str) -> dict[str, Any]:
+def assess(db, client_id: int, scenario_id: str, *, current_readiness=None) -> dict[str, Any]:
     """Return static eligibility only; never run full admission or calculation."""
-    prepared = preparation.prepare(db, client_id, scenario_id)
+    prepared = preparation.prepare(db, client_id, scenario_id,
+                                   current_readiness=current_readiness)
     if prepared["state"] != "PREPARED":
         reason_codes = (
             prepared["incomplete_reasons"]
@@ -109,7 +110,8 @@ def assess(db, client_id: int, scenario_id: str) -> dict[str, Any]:
             reasons=[_reason("FIXATION_ELIGIBILITY_PREPARED_CANDIDATE_INVALID")],
         )
 
-    review = approval.read(db, client_id, scenario_id)
+    review = approval.read(db, client_id, scenario_id,
+                           current_readiness=current_readiness)
     eligibility_date = _selected_eligibility_date(review)
     blockers: list[dict[str, Any]] = []
     external: list[dict[str, Any]] = []

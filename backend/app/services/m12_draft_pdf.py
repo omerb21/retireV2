@@ -140,6 +140,7 @@ def render_pdf(doc: dict) -> bytes:
             "NONBINDING_ESTIMATE": "אומדן לא מחייב",
             "NONBINDING_GROSS": "ברוטו לא מחייב",
             "NONBINDING_PROJECTION": "הקרנה לא מחייבת",
+            "NONBINDING_TAX_SIMULATION": "סימולציית קיבוע, לא אישור רשמי",
         }
         result_rows = []
         for key, label in names.items():
@@ -156,6 +157,10 @@ def render_pdf(doc: dict) -> bytes:
                     numeric = "הוקרנו " + str(len(projection.get("projected_sources", []))) + " נכסים עצמאיים"
             if key == "monthly_cashflow" and isinstance(value, dict):
                 numeric = "שורות תזרים: " + str(len(value.get("monthly_rows", [])))
+            if key == "fixation_tax" and isinstance(value, dict):
+                native = value.get("fixation_result")
+                if isinstance(native, dict) and native.get("monthly_exempt_pension") is not None:
+                    numeric = "פטור קצבה מחושב בסימולציה: " + _money(native["monthly_exempt_pension"])
             result_rows.append([label, state_labels[cell["state"]], numeric])
         result_rows.append(["הכנסה נטו", "חסום", "לא חושב מס מלא"])
         table(["תחום", "מצב", "תוצאה"], result_rows)
@@ -172,6 +177,14 @@ def render_pdf(doc: dict) -> bytes:
             table(["סוג מקור", "בחירה", "סכום מתוכנן", "מצב"], [
                 [row["source_kind"], row["choice"], _money(row["planned_amount_ils"]), row["state"]]
                 for row in severance_planning.get("choices", [])
+            ])
+        events = unified.get("planning_cashflow_events", [])
+        if events:
+            section("פעולות הון ופיצויים מתוכננות - לא תשלומים בפועל")
+            table(["מקור", "מועד מתוכנן", "סכום תכנוני", "מצב"], [
+                [row["source_kind"], row["event_date"] or "מועד חסר",
+                 _money(row["hypothetical_amount_ils"]), row["state"]]
+                for row in events
             ])
         story.append(_p("זהו נספח תכנוני. אינו מהווה אישור מוסדי, אישור רשות המסים או תוכנית סופית."))
     section("הנחות המתכנן")

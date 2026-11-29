@@ -111,10 +111,15 @@ def review(
     *,
     expected_preparation_fingerprint: str,
     expected_eligibility_fingerprint: str,
+    current_readiness=None,
 ) -> dict[str, Any]:
     """Revalidate current evidence and run admission only for the basic path."""
-    current_eligibility = eligibility.assess(db, client_id, scenario_id)
-    current_preparation = preparation.prepare(db, client_id, scenario_id)
+    current_eligibility = eligibility.assess(
+        db, client_id, scenario_id, current_readiness=current_readiness,
+    )
+    current_preparation = preparation.prepare(
+        db, client_id, scenario_id, current_readiness=current_readiness,
+    )
     preparation_fingerprint = current_preparation["preparation_fingerprint"]
     eligibility_fingerprint = current_eligibility["eligibility_fingerprint"]
 

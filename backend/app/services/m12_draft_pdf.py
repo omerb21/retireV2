@@ -179,6 +179,35 @@ def render_pdf(doc: dict) -> bytes:
                 for row in severance_planning.get("choices", [])
             ])
         events = unified.get("planning_cashflow_events", [])
+        withdrawal = unified.get("hypothetical_withdrawal_simulation")
+        if isinstance(withdrawal, dict):
+            capacity_rows = [r for r in withdrawal.get("capital_at_source_reference", [])
+                             if r["state"] == "HYPOTHETICAL_AT_SOURCE_REFERENCE"]
+            if capacity_rows:
+                section("יתרה מתוכננת לאחר הקצאה - לפי מועד נתוני המקור")
+                table(["מזהה החלטה", "יתרת מקור", "משיכה מתוכננת", "יתרה לאחר הקצאות"], [
+                    [r["decision_id"], _money(r["source_balance_at_reference_ils"]),
+                     _money(r["planned_withdrawal_ils"]),
+                     _money(r["source_balance_after_all_scenario_allocations_ils"])]
+                    for r in capacity_rows
+                ])
+                story.append(_p("היתרה היא סימולציה במועד נתוני המקור בלבד; אינה אישור משיכה או הקרנה למועד עתידי.", 8))
+            receipt_rows = withdrawal.get("dated_planning_receipts", [])
+            if receipt_rows:
+                section("תקבולים מתוכננים לפי חודש - ללא ביצוע בפועל")
+                table(["חודש", "החלטה", "תקבול תכנוני"], [
+                    [r["month"], r["decision_id"], _money(r["planned_receipt_ils"])]
+                    for r in receipt_rows
+                ])
+        overlay = unified.get("planning_cashflow_overlay")
+        if isinstance(overlay, dict) and overlay.get("state") == "NONBINDING_PLANNING_INFLOW":
+            section("תזרים תכנוני ברוטו - ללא מס ונטו")
+            table(["חודש", "הכנסות ברוטו", "תקבול הוני מתוכנן", "סך תכנוני"], [
+                [row["month"], _money(row["existing_gross_income_ils"]),
+                 _money(row["hypothetical_capital_receipts_ils"]),
+                 _money(row["total_hypothetical_gross_inflow_ils"])]
+                for row in overlay["rows"]
+            ])
         if events:
             section("פעולות הון ופיצויים מתוכננות - לא תשלומים בפועל")
             table(["מקור", "מועד מתוכנן", "סכום תכנוני", "מצב"], [

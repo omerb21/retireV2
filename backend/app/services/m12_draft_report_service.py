@@ -128,6 +128,14 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
                 "readiness_fingerprint": readiness.get("readiness_fingerprint"),
                 "blockers": deepcopy(readiness.get("blockers", [])),
             }
+    withdrawal = bound.get("hypothetical_withdrawal_simulation")
+    if withdrawal is not None:
+        if (not isinstance(withdrawal, dict)
+                or any(withdrawal.get(key) != identity[key] for key in
+                       ("client_id", "scenario_id", "scenario_version"))
+                or withdrawal.get("manifest_fingerprint") != bound["base"].get("manifest_fingerprint")
+                or withdrawal.get("execution_allowed") is not False):
+            raise DraftError("M12_WITHDRAWAL_SIMULATION_IDENTITY_INVALID", 409)
     out = deepcopy(draft)
     out["unified_financial_results"] = {
         "scenario_id": identity["scenario_id"],
@@ -135,6 +143,8 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
         "result_fingerprint": bound["result_fingerprint"],
         "domains": domains,
         "planning_cashflow_events": deepcopy(bound.get("planning_cashflow_events", [])),
+        "hypothetical_withdrawal_simulation": deepcopy(withdrawal),
+        "planning_cashflow_overlay": deepcopy(bound.get("planning_cashflow_overlay")),
         "net_income": {
             "state": "BLOCKED", "result": None,
             "blockers": deepcopy(bound.get("net_income", {}).get("blockers", [])),

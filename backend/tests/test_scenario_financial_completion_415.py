@@ -3,6 +3,9 @@
 from decimal import Decimal
 
 from app.services.scenario_financial_evidence_service import _planned_component_capacity
+from app.services.scenario_unified_engine_binding_service import (
+    _planned_withdrawal_scenario, _planning_cashflow_overlay,
+)
 from app.services.m12_draft_report_service import attach_unified_financial_evidence
 from app.services.scenario_draft_service import DraftError
 import pytest
@@ -47,6 +50,59 @@ def test_source_ledger_is_deterministic_without_mutating_original_balances():
     assert before == (balances, allocated)
 
 
+def test_planned_withdrawal_scenario_keeps_source_and_monthly_receipt_separate():
+    base = {
+        "identity": {"client_id": 7, "scenario_id": "s7", "scenario_version": 4},
+        "manifest_fingerprint": "a" * 64, "blockers": [],
+        "decisions": [{"decision": {
+            "decision_id": "d1", "action": "capital_asset", "product_id": "p1",
+            "component_id": "c1", "effective_date": "2026-12-15", "amount": "30000.00",
+        }, "source_state": "CURRENT_STRUCTURAL_ONLY", "dependency_fingerprint": "b" * 64}],
+    }
+    ledger = _planned_component_capacity({("p1", "c1"): Decimal("100000")},
+                                         {("p1", "c1"): Decimal("30000")})
+    evidence = {"capital": {"facts": {"source_components_consumed_once": ledger}}}
+    events = [{"source_kind": "SCENARIO_CAPITAL_DECISION", "decision_id": "d1",
+               "event_date": "2026-12-15", "hypothetical_amount_ils": "30000.00",
+               "source_fingerprint": "b" * 64}]
+    before = (str(base), str(evidence))
+    result = _planned_withdrawal_scenario(base, evidence, events,
+                                         start_month="2026-12", end_month="2027-01")
+    row = result["capital_at_source_reference"][0]
+    assert row["source_balance_at_reference_ils"] == "100000.00"
+    assert row["planned_withdrawal_ils"] == "30000.00"
+    assert row["source_balance_after_all_scenario_allocations_ils"] == "70000.00"
+    assert row["future_projected_balance_ils"] is None
+    assert result["dated_planning_receipts"][0]["month"] == "2026-12"
+    assert result["realized_cashflow_contribution_ils"] is None
+    assert before == (str(base), str(evidence))
+    stale = {**base, "decisions": [{**base["decisions"][0], "source_state": "BLOCKED_STALE"}]}
+    blocked = _planned_withdrawal_scenario(stale, evidence, events,
+                                          start_month="2026-12", end_month="2027-01")
+    assert blocked["dated_planning_receipts"] == []
+    assert blocked["capital_at_source_reference"][0]["planned_withdrawal_ils"] is None
+
+
+def test_planned_receipt_adds_once_to_existing_gross_without_net_or_payment():
+    cashflow = {"state": "NONBINDING_GROSS", "result_fingerprint": "a" * 64,
+                "result": {"monthly_rows": [{"month": "2026-12", "gross_income_total_ils": "350.00"},
+                                           {"month": "2027-01", "gross_income_total_ils": "350.00"}]}}
+    withdrawal = {"scenario_version": 4, "fingerprint": "b" * 64,
+                  "dated_planning_receipts": [{"month": "2026-12", "decision_id": "d1",
+                                              "planned_receipt_ils": "30000.00"}]}
+    result = _planning_cashflow_overlay(cashflow, withdrawal)
+    assert result["state"] == "NONBINDING_PLANNING_INFLOW"
+    assert result["rows"][0] == {
+        "month": "2026-12", "existing_gross_income_ils": "350.00",
+        "hypothetical_capital_receipts_ils": "30000.00",
+        "total_hypothetical_gross_inflow_ils": "30350.00",
+        "actual_capital_receipts_ils": None, "personal_net_ils": None,
+    }
+    assert result["rows"][1]["total_hypothetical_gross_inflow_ils"] == "350.00"
+    withdrawal["dated_planning_receipts"].append(withdrawal["dated_planning_receipts"][0])
+    assert _planning_cashflow_overlay(cashflow, withdrawal)["state"] == "BLOCKED"
+
+
 def _draft_and_bound():
     identity = {"client_id": 7, "scenario_id": "scenario-7",
                 "scenario_version": 3, "scenario_status": "draft"}
@@ -88,6 +144,28 @@ def test_m12_keeps_valid_gross_result_and_blocks_unavailable_tax():
     assert report["draft"] and draft["calculation_traceability"] == "not_established"
     bound["domain_results"]["pension_gross"]["result"]["amount"] = "999.00"
     assert report["unified_financial_results"]["domains"]["pension_gross"]["result"]["amount"] == "350.00"
+
+
+def test_m12_includes_only_same_scenario_planning_receipts():
+    draft, bound = _draft_and_bound()
+    bound["base"]["manifest_fingerprint"] = "f" * 64
+    bound["hypothetical_withdrawal_simulation"] = {
+        "client_id": 7, "scenario_id": "scenario-7", "scenario_version": 3,
+        "manifest_fingerprint": "f" * 64, "execution_allowed": False,
+        "capital_at_source_reference": [{"decision_id": "d1",
+                                         "source_balance_after_all_scenario_allocations_ils": "70000.00"}],
+    }
+    bound["planning_cashflow_overlay"] = {
+        "state": "NONBINDING_PLANNING_INFLOW", "rows": [{"month": "2026-12",
+        "existing_gross_income_ils": "350.00", "hypothetical_capital_receipts_ils": "30000.00",
+        "total_hypothetical_gross_inflow_ils": "30350.00"}],
+    }
+    result = attach_unified_financial_evidence(draft, bound)
+    assert result["unified_financial_results"]["planning_cashflow_overlay"]["rows"][0][
+        "total_hypothetical_gross_inflow_ils"] == "30350.00"
+    bound["hypothetical_withdrawal_simulation"]["scenario_id"] = "foreign"
+    with pytest.raises(DraftError, match="M12_WITHDRAWAL_SIMULATION_IDENTITY_INVALID"):
+        attach_unified_financial_evidence(draft, bound)
 
 
 def test_m12_rejects_foreign_severance_planning_evidence():

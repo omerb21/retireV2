@@ -413,6 +413,110 @@ def _planned_cashflow_events(base, domains):
     ))
 
 
+def _planned_withdrawal_scenario(base, financial_evidence, events, *, start_month, end_month):
+    """Same-date capital arithmetic and dated planning receipts, not paid cash.
+
+    Source values are factual; scenario decisions may only decrease a separate
+    hypothetical balance. Projection to a later date requires another admitted
+    rate/basis and is deliberately not inferred from this arithmetic.
+    """
+    ledger = financial_evidence["capital"]["facts"]["source_components_consumed_once"]
+    capacities = {(row["product_id"], row["component_id"]): row for row in ledger}
+    rows = []
+    valid_ids = set()
+    for entry in base["decisions"]:
+        d = entry["decision"]
+        if d["action"] != "capital_asset":
+            continue
+        key = (d["product_id"], d["component_id"])
+        source = capacities.get(key)
+        eligible = (not base["blockers"] and entry["source_state"] == "CURRENT_STRUCTURAL_ONLY"
+                    and source is not None and source["capacity_state"] == "WITHIN_SOURCE_CAPACITY")
+        rows.append({
+            "client_id": base["identity"]["client_id"],
+            "scenario_id": base["identity"]["scenario_id"],
+            "scenario_version": base["identity"]["scenario_version"],
+            "decision_id": d["decision_id"],
+            "product_id": d["product_id"], "component_id": d["component_id"],
+            "event_date": d["effective_date"],
+            "source_balance_at_reference_ils": source["capacity_ils"] if eligible else None,
+            "planned_withdrawal_ils": d["amount"] if eligible else None,
+            "source_balance_after_all_scenario_allocations_ils": (
+                source["unallocated_source_capacity_ils"] if eligible else None
+            ),
+            "balance_date_basis": "SOURCE_REFERENCE_ONLY_NOT_PROJECTED_TO_EVENT_DATE",
+            "future_projected_balance_ils": None,
+            "actual_payment_ils": None, "withdrawal_authorized": False,
+            "state": "HYPOTHETICAL_AT_SOURCE_REFERENCE" if eligible else "BLOCKED_SOURCE_OR_CAPACITY",
+            "dependency_fingerprint": entry["dependency_fingerprint"],
+        })
+        if eligible:
+            valid_ids.add(d["decision_id"])
+    dated = []
+    for event in events:
+        date = event["event_date"]
+        if (event["source_kind"] != "SCENARIO_CAPITAL_DECISION"
+                or event["decision_id"] not in valid_ids or not isinstance(date, str)):
+            continue
+        if start_month is not None and not (start_month <= date[:7] <= end_month):
+            continue
+        dated.append({
+            "month": date[:7], "event_date": date,
+            "decision_id": event["decision_id"],
+            "planned_receipt_ils": event["hypothetical_amount_ils"],
+            "receipt_kind": "PLANNED_NOT_PAID_OR_AUTHORIZED",
+            "dependency_fingerprint": event["source_fingerprint"],
+        })
+    result = {
+        "contract": "UNIFIED_SCENARIO_HYPOTHETICAL_WITHDRAWALS_V1",
+        **{key: base["identity"][key] for key in
+           ("client_id", "scenario_id", "scenario_version")},
+        "manifest_fingerprint": base["manifest_fingerprint"],
+        "capital_at_source_reference": rows,
+        "dated_planning_receipts": sorted(dated, key=lambda row: (row["event_date"], row["decision_id"])),
+        "realized_cashflow_contribution_ils": None,
+        "tax_and_net_ils": None,
+        "execution_allowed": False,
+    }
+    result["fingerprint"] = _fingerprint(result)
+    return result
+
+
+def _planning_cashflow_overlay(cashflow_domain, withdrawal):
+    """Combine distinct planning receipts with the validated Stage 6 gross.
+
+    This is a planning inflow illustration; no statement of actual payment,
+    disposable net cash, or an additional pension income stream is made.
+    """
+    if cashflow_domain["state"] != "NONBINDING_GROSS":
+        return {"state": "BLOCKED", "rows": [], "blockers": ["GROSS_CASHFLOW_NOT_ADMITTED"]}
+    events_by_month = {}
+    seen = set()
+    for event in withdrawal["dated_planning_receipts"]:
+        if event["decision_id"] in seen:
+            return {"state": "BLOCKED", "rows": [], "blockers": ["PLANNED_RECEIPT_DUPLICATE"]}
+        seen.add(event["decision_id"])
+        month = event["month"]
+        events_by_month[month] = events_by_month.get(month, Decimal("0")) + Decimal(event["planned_receipt_ils"])
+    rows = []
+    for row in cashflow_domain["result"]["monthly_rows"]:
+        month = row["month"]
+        gross = Decimal(row["gross_income_total_ils"])
+        planned = events_by_month.get(month, Decimal("0"))
+        rows.append({
+            "month": month,
+            "existing_gross_income_ils": format(gross, ".2f"),
+            "hypothetical_capital_receipts_ils": format(planned, ".2f"),
+            "total_hypothetical_gross_inflow_ils": format(gross + planned, ".2f"),
+            "actual_capital_receipts_ils": None,
+            "personal_net_ils": None,
+        })
+    return {"state": "NONBINDING_PLANNING_INFLOW", "rows": rows,
+            "blockers": [], "scenario_version": withdrawal["scenario_version"],
+            "gross_cashflow_fingerprint": cashflow_domain["result_fingerprint"],
+            "withdrawal_fingerprint": withdrawal["fingerprint"]}
+
+
 def _assemble_bound(db, pair, client_id, scenario_id, *, start_month, end_month):
     base = _assemble(db, pair, client_id, scenario_id)
     if (base["schema_version"] != BASE_CONTRACT or
@@ -470,13 +574,20 @@ def _assemble_bound(db, pair, client_id, scenario_id, *, start_month, end_month)
         )
     else:
         raise ValueError("UNIFIED_CASHFLOW_HORIZON_INVALID")
+    planned_events = _planned_cashflow_events(base, domains)
+    withdrawals = _planned_withdrawal_scenario(
+        base, financial_evidence, planned_events,
+        start_month=start_month, end_month=end_month,
+    )
     payload = {
         "schema_version": CONTRACT,
         "base": base,
         "identity": deepcopy(base["identity"]),
         "domain_results": {k: domains[k] for k in FINANCIAL_DOMAINS},
         "financial_evidence": financial_evidence,
-        "planning_cashflow_events": _planned_cashflow_events(base, domains),
+        "planning_cashflow_events": planned_events,
+        "hypothetical_withdrawal_simulation": withdrawals,
+        "planning_cashflow_overlay": _planning_cashflow_overlay(domains["monthly_cashflow"], withdrawals),
         "net_income": _bound_domain(
             state="BLOCKED", blockers=["NET_TAX_EXECUTION_NOT_AUTHORIZED"],
         ),

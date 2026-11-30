@@ -34,7 +34,8 @@ def _current(db, client_id: int, scenario_id: str) -> dict:
     from app.services.scenario_unified_engine_binding_service import _assemble_bound
     pair = _build_pair_in_snapshot(db, client_id, scenario_id, None)
     bound = _assemble_bound(db, pair, client_id, scenario_id,
-                            start_month=None, end_month=None)
+                            start_month=None, end_month=None,
+                            include_fixation_simulation=False)
     return bound["domain_results"]["fixation_tax"]["readiness"]
 
 

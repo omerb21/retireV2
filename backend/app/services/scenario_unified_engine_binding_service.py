@@ -517,7 +517,8 @@ def _planning_cashflow_overlay(cashflow_domain, withdrawal):
             "withdrawal_fingerprint": withdrawal["fingerprint"]}
 
 
-def _assemble_bound(db, pair, client_id, scenario_id, *, start_month, end_month):
+def _assemble_bound(db, pair, client_id, scenario_id, *, start_month, end_month,
+                    include_fixation_simulation=True):
     base = _assemble(db, pair, client_id, scenario_id)
     if (base["schema_version"] != BASE_CONTRACT or
             base["identity"]["client_id"] != client_id or
@@ -550,19 +551,20 @@ def _assemble_bound(db, pair, client_id, scenario_id, *, start_month, end_month)
     domains["fixation_tax"]["blockers"] = sorted(set(
         domains["fixation_tax"]["blockers"] + readiness["blockers"]
     ))
-    simulation = _fixation_simulation(db, base, readiness)
-    if simulation["state"] == "NONBINDING_TAX_SIMULATION":
-        domains["fixation_tax"].update({
-            "state": simulation["state"],
-            "result": simulation["result"],
-            "result_fingerprint": simulation["result_fingerprint"],
-            "producer_contract": simulation["producer_contract"],
-            "blockers": [],
-        })
-    else:
-        domains["fixation_tax"]["blockers"] = sorted(set(
-            domains["fixation_tax"]["blockers"] + simulation["blockers"]
-        ))
+    if include_fixation_simulation:
+        simulation = _fixation_simulation(db, base, readiness)
+        if simulation["state"] == "NONBINDING_TAX_SIMULATION":
+            domains["fixation_tax"].update({
+                "state": simulation["state"],
+                "result": simulation["result"],
+                "result_fingerprint": simulation["result_fingerprint"],
+                "producer_contract": simulation["producer_contract"],
+                "blockers": [],
+            })
+        else:
+            domains["fixation_tax"]["blockers"] = sorted(set(
+                domains["fixation_tax"]["blockers"] + simulation["blockers"]
+            ))
     if (start_month is None and end_month is None):
         domains["monthly_cashflow"] = _bound_domain(
             state="NOT_REQUESTED", blockers=["CASHFLOW_HORIZON_NOT_SUPPLIED"],

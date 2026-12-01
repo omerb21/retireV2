@@ -2242,3 +2242,127 @@ def test_pg16_fixation_admission_review_blocks_external_path_and_isolates_client
     assert result["state"] == "REJECTED"
     assert result["reasons"][0]["code"] == "FIXATION_ELIGIBILITY_CBS_INDEXATION_REQUIRED"
     assert result["reasons"][0]["source_ids"] == ["preparation-grant7"]
+
+
+def test_pg16_unified_single_scenario_fixation_cashflow_m12_recompute_and_history(pg16):
+    """One persisted scenario, native M07, planning receipts, independent M12 read.
+
+    Neither the unified output nor M12 is a persisted financial run: the
+    historical evidence is the immutable scenario/M11 selection plus the
+    original fingerprint. After a source mutation that fingerprint must fail.
+    """
+    from types import SimpleNamespace
+    from app.db.base import Base
+    from app.models.m11_preferred_scenario import M11PreferredScenarioRevision
+    from app.models.missing_data_item import MissingDataItem
+    from app.services.m11_preferred_scenario_service import save as save_preferred
+    from app.services.m12_draft_report_service import build_with_unified_financial_evidence
+    from app.services.scenario_draft_service import _source_evidence
+    from app.services import fixation_service
+
+    factory, scoped = pg16
+    with scoped.begin() as connection:
+        Base.metadata.create_all(connection, tables=[
+            M11PreferredScenarioRevision.__table__, MissingDataItem.__table__,
+        ], checkfirst=True)
+
+    # A separate component keeps this planned capital receipt distinct from
+    # the saved pension decision, so neither asset is counted twice.
+    with factory.begin() as db:
+        product = db.get(PensionProduct, "p7")
+        capital_code = next(code for code in COMPONENT_CODES if code != "תגמולי_עובד_עד_2000")
+        component = PensionProductComponent(
+            component_id="capital-440", product_id="p7",
+            component_code=capital_code, balance=Decimal("100.00"),
+        )
+        db.add(component)
+        db.flush()
+        source = _source_evidence(
+            SimpleNamespace(
+                client_id=7, product_id="p7", version=1,
+                product_type=product.product_type, source_kind=product.source_kind,
+                source_identity=product.source_identity,
+            ), component,
+        )
+        db.add(ScenarioDraftDecision(
+            decision_id="capital-decision-440", scenario_id="a1",
+            source_product_id="p7", source_component_id="capital-440",
+            component_code=capital_code, amount=Decimal("30.00"),
+            action="capital_asset", effective_date=date(2026, 12, 15),
+            validation_state="unverified", product_version_at_review=1,
+            source_fingerprint_at_review=source["source_fingerprint"],
+            ruleset_digest_at_review="a" * 64,
+        ))
+        save_preferred(
+            db, client_id=7, scenario_id="a1", expected_scenario_version=1,
+            expected_selection_revision=0, rationale="Synthetic integration 440",
+            actor_id="synthetic-planner",
+        )
+
+    _prepared_fixation_sources(factory)
+    _prepared_review(factory)
+
+    # Spy delegates to the actual canonical calculation; never substitutes a
+    # mock or a precomputed taxation result.
+    native = fixation_service.calculate_fixation_payload
+    native_calls = []
+
+    def native_traced(*args, **kwargs):
+        result = native(*args, **kwargs)
+        native_calls.append(result.model_dump(mode="json"))
+        return result
+
+    from unittest.mock import patch
+    with patch.object(fixation_service, "calculate_fixation_payload", native_traced):
+        first = build(factory, start="2026-12", end="2027-01")
+    fixation = first["domain_results"]["fixation_tax"]
+    assert fixation["state"] == "NONBINDING_TAX_SIMULATION", fixation["blockers"]
+    assert len(native_calls) == 1
+    assert fixation["result"]["fixation_result"] == native_calls[0]
+    assert fixation["result"]["result_kind"] == "SIMULATION_NOT_TAX_AUTHORITY_APPROVAL"
+    assert fixation["result"]["personal_income_tax_ils"] is None
+    assert first["net_income"]["result"] is None
+
+    withdrawal = first["hypothetical_withdrawal_simulation"]
+    assert withdrawal["capital_at_source_reference"][0]["source_balance_at_reference_ils"] == "100.00"
+    assert withdrawal["capital_at_source_reference"][0]["planned_withdrawal_ils"] == "30.00"
+    assert withdrawal["capital_at_source_reference"][0]["source_balance_after_all_scenario_allocations_ils"] == "70.00"
+    assert withdrawal["dated_planning_receipts"] == [{
+        **withdrawal["dated_planning_receipts"][0],
+        "month": "2026-12", "planned_receipt_ils": "30.00",
+        "receipt_kind": "PLANNED_NOT_PAID_OR_AUTHORIZED",
+    }]
+
+    second = build(factory, start="2026-12", end="2027-01")
+    assert second == first
+    with factory() as db:
+        draft = build_with_unified_financial_evidence(db, 7)
+        db.rollback()
+    m12 = draft["unified_financial_results"]
+    assert (m12["scenario_id"], m12["scenario_version"]) == ("a1", 1)
+    assert m12["domains"]["fixation_tax"]["result"] == fixation["result"]
+    assert m12["domains"]["fixation_tax"]["result_fingerprint"] == fixation["result_fingerprint"]
+    assert m12["hypothetical_withdrawal_simulation"]["dated_planning_receipts"][0]["planned_receipt_ils"] == "30.00"
+    assert m12["result_fingerprint"] != first["result_fingerprint"]  # M12 requests no horizon.
+
+    historic = first.copy()
+    with factory.begin() as db:
+        db.get(PensionProduct, "p7").version = 2
+        db.get(PensionProductComponent, "capital-440").balance = Decimal("90.00")
+    changed = build(factory, start="2026-12", end="2027-01")
+    assert changed["result_fingerprint"] != historic["result_fingerprint"]
+    assert changed["domain_results"]["fixation_tax"]["state"] == "BLOCKED"
+    assert not assert_unified_result_current(
+        factory, client_id=7, scenario_id="a1",
+        expected_result_fingerprint=historic["base"]["result_fingerprint"],
+    )
+    with factory() as db:
+        assert db.get(ScenarioDraft, "a1").version == 1
+        assert db.get(ScenarioDraftDecision, "capital-decision-440").amount == Decimal("30.00")
+        assert db.scalar(select(M11PreferredScenarioRevision).where(
+            M11PreferredScenarioRevision.client_id == 7,
+        )).scenario_version == 1
+        db.rollback()
+    assert historic["domain_results"]["fixation_tax"]["result"] == fixation["result"]
+    print("UNIFIED_440:", first["identity"], native_calls[0],
+          withdrawal["dated_planning_receipts"], "STALE_CONFIRMED")

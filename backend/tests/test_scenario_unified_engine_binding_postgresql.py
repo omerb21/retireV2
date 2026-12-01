@@ -1717,7 +1717,7 @@ def _prepared_fixation_sources(factory):
         )
 
 
-def _prepared_review(factory):
+def _prepared_review(factory, *, excluded_capital_ids=()):
     ready = build(factory)["domain_results"]["fixation_tax"]["readiness"]
     request = FixationProfessionalDraftReplace(
         expected_approval_version=0, expected_scenario_version=ready["scenario_version"],
@@ -1738,6 +1738,16 @@ def _prepared_review(factory):
                 determination="PLANNER_ASSERTED", reason="Professional pension classification",
                 evidence_references=["document://pension-classification-7"],
                 tax_classification="QUALIFYING_PENSION_FOR_FIXATION"),
+            *[
+                FixationProfessionalDecision(
+                    group="planned_withdrawal_or_commutation", source_id=decision_id,
+                    determination="PLANNER_ASSERTED",
+                    reason="Synthetic planned receipt excluded from M07 taxation input",
+                    evidence_references=["test://fixation-capital-scope/" + decision_id],
+                    inclusion_decision="exclude", support_status="supported",
+                    accepted_for_use=False,
+                ) for decision_id in excluded_capital_ids
+            ],
         ],
         admission_controls=FixationAdmissionControls(
             calculation_version="pkg-012-m08d-v1",
@@ -2300,7 +2310,11 @@ def test_pg16_unified_single_scenario_fixation_cashflow_m12_recompute_and_histor
         )
 
     _prepared_fixation_sources(factory)
-    _prepared_review(factory)
+    # Existing admission requires an explicit disposition for *every* planned
+    # capital decision, even one outside the M07 tax simulation. The generic
+    # positive fixture contains pension decisions only; this integration adds
+    # a legitimate capital receipt and must record its explicit exclusion.
+    _prepared_review(factory, excluded_capital_ids=("capital-decision-440",))
 
     # Spy delegates to the actual canonical calculation; never substitutes a
     # mock or a precomputed taxation result.
@@ -2316,7 +2330,11 @@ def test_pg16_unified_single_scenario_fixation_cashflow_m12_recompute_and_histor
     with patch.object(fixation_service, "calculate_fixation_payload", native_traced):
         first = build(factory, start="2026-12", end="2027-01")
     fixation = first["domain_results"]["fixation_tax"]
-    assert fixation["state"] == "NONBINDING_TAX_SIMULATION", fixation["blockers"]
+    assert fixation["state"] == "NONBINDING_TAX_SIMULATION", {
+        "fixation_blockers": fixation["blockers"],
+        "readiness_blockers": fixation["readiness"]["blockers"],
+        "base_blockers": first["base"]["blockers"],
+    }
     assert len(native_calls) == 1
     assert fixation["result"]["fixation_result"] == native_calls[0]
     assert fixation["result"]["result_kind"] == "SIMULATION_NOT_TAX_AUTHORITY_APPROVAL"

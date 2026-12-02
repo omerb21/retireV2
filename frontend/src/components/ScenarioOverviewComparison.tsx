@@ -110,9 +110,8 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
       const rows = e.unified.hypothetical_withdrawal_simulation.dated_planning_receipts.filter(r => r.month === month);
       if (!rows.length || rows.some(r => r.receipt_kind !== "PLANNED_NOT_PAID_OR_AUTHORIZED"
         || !MONEY.test(r.planned_receipt_ils))) return UNAVAILABLE;
-      const cents = rows.reduce((sum, r) => sum + BigInt((r.planned_receipt_ils.split(".")[0] || "0")) * 100n
-        + BigInt((r.planned_receipt_ils.split(".")[1] || "").padEnd(2,"0").slice(0,2)), 0n);
-      return (cents / 100n).toString() + "." + (cents % 100n).toString().padStart(2,"0") + " ₪ (תכנון בלבד, לא שולם)";
+      return rows.map(r => money(r.planned_receipt_ils)).join(" + ")
+        + " (תכנון בלבד, לא שולם; סכומים לפי החלטות, ללא חיבור תזרימי חדש)";
     } },
     { label: "יתרת נכסי הון לאחר הפרישה", value: (e: Evidence | undefined, s: ScenarioDraft) => {
       if (s.status !== "draft" || e?.version !== s.version || !e.unified) return UNAVAILABLE;
@@ -122,12 +121,8 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
         || cell.result?.projection_kind !== "NONBINDING_INDEPENDENT_CAPITAL_ASSETS"
         || !assets?.length || new Set(assets.map(a => a.price_basis)).size !== 1
         || assets.some(a => !MONEY.test(a.projected_amount))) return UNAVAILABLE;
-      const cents = assets.reduce((sum, a) => {
-        const [whole, fract = ""] = a.projected_amount.split(".");
-        return sum + BigInt(whole) * 100n + BigInt(fract.padEnd(2,"0").slice(0,2));
-      }, 0n);
-      return (cents/100n).toString() + "." + (cents%100n).toString().padStart(2,"0")
-        + " ₪ (נכסים עצמאיים בלבד, לא יתרת הון כוללת)";
+      return assets.map(a => money(a.projected_amount)).join("; ")
+        + " (נכסים עצמאיים בלבד; יתרת הון כוללת טרם אומתה)";
     } },
     { label: "NPV", value: () => "נדרש תזרים נטו מאומת ומנגנון היוון" },
   ] satisfies Array<{ label: string; value: (e: Evidence | undefined, s: ScenarioDraft) => string }>;

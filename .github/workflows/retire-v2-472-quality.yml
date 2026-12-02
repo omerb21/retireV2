@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   frontend:
-    name: Frontend typecheck and affected tests
+    name: Frontend typecheck and full Docker test gate
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -31,7 +31,7 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
-      - run: npm test -- src/components/ScenarioOverviewComparison.test.tsx src/components/ScenarioConversionMatrix.test.tsx src/pages/CreateClientScreen.test.tsx src/pages/RetirementWorkspaceScreen.test.tsx src/components/M12DraftReportPanel.test.tsx src/pages/EmploymentHistoryScreen.test.tsx src/pages/GrantsScreen.test.tsx src/pages/FixationInputScreen.test.tsx
+      - run: npm test -- --reporter=dot src/
         working-directory: frontend
 
   backend:

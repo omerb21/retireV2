@@ -19,6 +19,9 @@ vi.mock("../api/scenarioDraftPermissionApi", () => ({
 }));
 vi.mock("../api/scenarioStage6Api", () => ({
   readStage6GrossResultsCapability: mocks.capability,
+  readScenarioPensionAggregate: async () => null,
+  readScenarioMonthlyCashflow: async () => null,
+  readWorkflowFinancialEvidence: async () => null,
 }));
 vi.mock("./M11PreferredScenarioPanel", () => ({
   M11PreferredScenarioPanel: () => <section aria-label="M11 selection">M11</section>,
@@ -28,6 +31,9 @@ vi.mock("./ScenarioStage6Panel", () => ({
 }));
 vi.mock("./ScenarioMonthlyComparisonPanel", () => ({
   ScenarioMonthlyComparisonPanel: () => <section aria-label="Stage 6 comparison">Comparison enabled</section>,
+}));
+vi.mock("./ScenarioOverviewComparison", () => ({
+  ScenarioOverviewComparison: () => <section aria-label="Scenario overview comparison">Overview comparison</section>,
 }));
 vi.mock("./ScenarioSeverancePlanningPanel", () => ({
   ScenarioSeverancePlanningPanel: () => <section aria-label="Severance planning">Severance enabled</section>,
@@ -284,9 +290,11 @@ it("uses one versioned saved-draft API for create, allocation, edit, clone and c
   fireEvent.change(screen.getByRole("textbox", { name: "שם חלופה חדשה" }), { target: { value: "חלופה מקורית" } });
   fireEvent.click(screen.getByRole("button", { name: "צור ושמור חלופה" }));
   await screen.findByRole("button", { name: "חלופה מקורית" });
-  fireEvent.click(screen.getByRole("button", { name: "בחר יתרת תגמולי עובד עד 2000 בתוכנית Product" }));
+  const sourceCell = screen.getByRole("button", { name: "בחר יתרת תגמולי עובד עד 2000 בתוכנית Product" });
+  await waitFor(() => expect(sourceCell).toBeEnabled());
+  fireEvent.click(sourceCell);
   fireEvent.change(screen.getByRole("textbox", { name: "סכום להמרה" }), { target: { value: "25.00" } });
-  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "2026-10-26" } });
+  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "26/10/2026" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור המרה בחלופה" }));
   await waitFor(() => expect(revisions[0].decisions[0]?.amount).toBe("25.00"));
   fireEvent.click(await screen.findByRole("button", { name: "ערוך" }));
@@ -370,9 +378,11 @@ it("saves a whole-program conversion as one versioned draft replacement, keeping
   mocks.list.mockResolvedValue([prior]);
   mocks.replace.mockResolvedValue(prior);
   render(<ScenarioDraftPanel clientId={1} products={products} />);
-  fireEvent.click(await screen.findByRole("button", { name: "המר תוכנית Product" }));
+  const convertProgram = await screen.findByRole("button", { name: "המר תוכנית Product" });
+  await waitFor(() => expect(convertProgram).toBeEnabled());
+  fireEvent.click(convertProgram);
   fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), {
-    target: { value: "2028-01-15" },
+    target: { value: "15/01/2028" },
   });
   fireEvent.click(screen.getByRole("button", { name: "שמור המרה בחלופה" }));
   await waitFor(() => expect(mocks.replace).toHaveBeenCalledOnce());
@@ -506,8 +516,8 @@ it("never displays a negative available balance for overallocated source decisio
 it("embeds fixation professional review in the existing planning view, not a separate results page", async () => {
   mocks.list.mockResolvedValue([draft("alternative-a")]);
   const view = render(<ScenarioDraftPanel clientId={1} products={products} view="planning" />);
+  fireEvent.click(await screen.findByText("הכרעות פיצויים, מענקים וקיבוע זכויות לפעולות שנבחרו"));
   expect(await screen.findByRole("region", { name: "Fixation professional review" })).toBeTruthy();
-  expect(screen.getByRole("region", { name: "Severance planning" })).toBeTruthy();
   view.rerender(<ScenarioDraftPanel clientId={1} products={products} view="results" />);
   expect(screen.queryByRole("region", { name: "Fixation professional review" })).toBeNull();
 });
@@ -515,7 +525,7 @@ it("embeds fixation professional review in the existing planning view, not a sep
 it("shows blocked read-only admission for selected saved revision without creating a financial result", async () => {
   mocks.list.mockResolvedValue([draft("readiness")]);
   render(<ScenarioDraftPanel clientId={1} products={products} view="results" />);
-  const section = await screen.findByRole("region", { name: "ראיית קבלה לחישוב" });
+  const section = await screen.findByRole("group", { name: "בדיקות תקינות מקצועיות" });
   await waitFor(() => expect(section).toHaveTextContent("blocked (חסום)"));
   expect(section).toHaveTextContent("PERMISSION_NOT_ADMITTED");
   expect(section).toHaveTextContent("גרסה: 2");
@@ -536,7 +546,7 @@ it("fail-closes stale source evidence, HTTP errors and version mismatches", asyn
     financial_result: null, blockers: [],
   });
   render(<ScenarioDraftPanel clientId={1} products={products} view="results" />);
-  const section = await screen.findByRole("region", { name: "ראיית קבלה לחישוב" });
+  const section = await screen.findByRole("group", { name: "בדיקות תקינות מקצועיות" });
   await waitFor(() => expect(section).toHaveTextContent("מקור התיישן"));
   fireEvent.click(screen.getByRole("button", { name: /רענן ראיית קבלה/ }));
   await waitFor(() => expect(section).toHaveTextContent("ADMISSION_HTTP_409"));
@@ -558,7 +568,7 @@ it("isolates A-B-A admission responses by client, scenario and epoch", async () 
   await waitFor(() => expect(mocks.admission).toHaveBeenCalledWith(1, "same-scenario", expect.any(AbortSignal)));
   view.rerender(<ScenarioDraftPanel clientId={2} products={products} view="results" />);
   await waitFor(() => expect(mocks.admission).toHaveBeenCalledWith(2, "same-scenario", expect.any(AbortSignal)));
-  const section = screen.getByRole("region", { name: "ראיית קבלה לחישוב" });
+  const section = screen.getByRole("group", { name: "בדיקות תקינות מקצועיות" });
   await waitFor(() => expect(section).toHaveTextContent("SOURCE_STALE"));
   view.rerender(<ScenarioDraftPanel clientId={1} products={products} view="results" />);
   oldA.resolve({

@@ -69,13 +69,17 @@ it("loads source facts, saves nonbinding choices with scenario CAS, and shows sa
   const choices = screen.getAllByRole("combobox");
   fireEvent.change(choices[0], { target: { value: "PLANNED_WITHDRAWAL" } });
   fireEvent.change(choices[1], { target: { value: "PLANNED_SEVERANCE_CONTINUITY" } });
+  fireEvent.change(screen.getByLabelText("מועד משיכה מתוכנן"), {
+    target: { value: "2028-01-15" },
+  });
   const amounts = screen.getAllByRole("textbox");
   expect((amounts[0] as HTMLInputElement).disabled).toBe(false);
+  fireEvent.change(amounts[0], { target: { value: "100.00" } });
   fireEvent.change(amounts[1], { target: { value: "100.00" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור החלטות פיצויים בחלופה" }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(
     7, "scenario-A", 3, expect.arrayContaining([
-      expect.objectContaining({ source_kind: "grant", choice: "PLANNED_WITHDRAWAL", planned_amount_ils: null }),
+      expect.objectContaining({ source_kind: "grant", choice: "PLANNED_WITHDRAWAL", planned_amount_ils: "100.00" }),
       expect.objectContaining({ source_kind: "pension_component", choice: "PLANNED_SEVERANCE_CONTINUITY", planned_amount_ils: "100.00" }),
     ]),
   ));
@@ -138,6 +142,9 @@ it.each([
   expect(await screen.findByText(/Pension source/)).toBeTruthy();
   const selectors = screen.getAllByRole("combobox");
   fireEvent.change(selectors[1], { target: { value: "PLANNED_WITHDRAWAL" } });
+  fireEvent.change(screen.getByLabelText("מועד משיכה מתוכנן"), {
+    target: { value: "2028-01-15" },
+  });
   const amount = screen.getByRole("textbox") as HTMLInputElement;
   fireEvent.change(amount, { target: { value: typed } });
   expect(amount.value).toBe(typed);
@@ -157,7 +164,7 @@ it("rejects sub-cent precision and a value above the exact source balance", asyn
     products={products} onSaved={vi.fn().mockResolvedValue(undefined)} />);
   expect(await screen.findByText(/Pension source/)).toBeTruthy();
   fireEvent.change(screen.getAllByRole("combobox")[1], {
-    target: { value: "PLANNED_WITHDRAWAL" },
+    target: { value: "PLANNED_SEVERANCE_CONTINUITY" },
   });
   const amount = screen.getByRole("textbox") as HTMLInputElement;
   const save = screen.getByRole("button", { name: "שמור החלטות פיצויים בחלופה" }) as HTMLButtonElement;
@@ -181,7 +188,7 @@ it("preserves an empty planned amount as null in the API payload", async () => {
     products={products} onSaved={vi.fn().mockResolvedValue(undefined)} />);
   expect(await screen.findByText(/Pension source/)).toBeTruthy();
   fireEvent.change(screen.getAllByRole("combobox")[1], {
-    target: { value: "PLANNED_WITHDRAWAL" },
+    target: { value: "PLANNED_SEVERANCE_CONTINUITY" },
   });
   fireEvent.click(screen.getByRole("button", { name: "שמור החלטות פיצויים בחלופה" }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(

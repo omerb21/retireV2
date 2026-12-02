@@ -17,7 +17,7 @@ export interface M12Draft {
   incomes: Array<{name: string; amount: string; frequency: string;
     amount_basis: string; verification: string}>;
   expenses: Array<{name: string; amount: string; frequency: string; verification: string}>;
-  scenarios: Array<{name: string; version: number; status: string;
+  scenarios: Array<{scenario_id: string; name: string; version: number; status: string;
     preferred: boolean; decisions: M12ScenarioDecision[]}>;
   preferred: {name: string; version_at_selection: number;
     rationale: string; saved_at: string | null; outdated: boolean} | null;
@@ -25,7 +25,19 @@ export interface M12Draft {
   missing_information: Array<{label: string; status: string}>;
   warnings: string[];
   cashflow_results: null;
-  calculation_traceability: "not_established";
+  calculation_traceability: "not_established" | "unified_snapshot_draft_only";
+  unified_financial_results?: {
+    scenario_id: string;
+    scenario_version: number;
+    result_fingerprint: string;
+    domains: Record<string, {
+      state: string; result: unknown; blockers: string[];
+    }>;
+    hypothetical_withdrawal_simulation?: {
+      dated_planning_receipts?: Array<{month: string; decision_id: string; planned_receipt_ils: string}>;
+    } | null;
+    net_income: { state: "BLOCKED"; result: null; blockers: string[] };
+  };
 }
 export async function loadM12Draft(clientId: number, signal?: AbortSignal): Promise<M12Draft> {
   const response = await apiFetch(buildApiUrl(`/clients/${clientId}/m12-draft`), {
@@ -34,9 +46,23 @@ export async function loadM12Draft(clientId: number, signal?: AbortSignal): Prom
   if (!response.ok) throw new Error("לא ניתן לטעון את טיוטת התכנון.");
   const result = await response.json() as M12Draft;
   if (result.document_kind !== "M12_FIRST_STAGE_DRAFT" || result.draft !== true
-    || !result.client || result.calculation_traceability !== "not_established"
-    || result.cashflow_results !== null) {
-    throw new Error("תוכן הטיוטה אינו תואם לחוזה M12.");
+    || !result.client || result.cashflow_results !== null
+    || !["not_established", "unified_snapshot_draft_only"].includes(result.calculation_traceability)) {
+    throw new Error("תוכן הטיוטה אינו תואם לחוזה התוכנית.");
+  }
+  if (result.calculation_traceability === "unified_snapshot_draft_only") {
+    const unified = result.unified_financial_results;
+    const selected = result.scenarios.filter(s => s.preferred);
+    if (!unified || !result.preferred || result.preferred.outdated
+      || selected.length !== 1
+      || selected[0].scenario_id !== unified.scenario_id
+      || selected[0].version !== unified.scenario_version
+      || selected[0].version !== result.preferred.version_at_selection
+      || !/^[0-9a-f]{64}$/.test(unified.result_fingerprint)
+      || unified.net_income?.state !== "BLOCKED"
+      || unified.net_income.result !== null) {
+      throw new Error("נתוני התכנון אינם תואמים לחלופה המועדפת ולגרסתה.");
+    }
   }
   return result;
 }

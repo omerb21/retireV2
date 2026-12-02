@@ -20,8 +20,8 @@ export interface ScenarioDraft {
   name: string;
   status: "draft" | "needs_revalidation" | "archived";
   version: number;
-  retirement_date: string | null;
-  retirement_age: number | null;
+  retirement_date?: string | null;
+  retirement_age?: number | null;
   created_by: string;
   updated_by: string;
   decisions: ScenarioDraftDecision[];

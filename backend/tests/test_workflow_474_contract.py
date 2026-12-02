@@ -133,3 +133,27 @@ def test_timed_severance_withdrawal_and_combined_capacity(env):
     stale = api.get(root + "/severance-planning").json()
     assert stale["choices"][0]["state"] == "BLOCKED_SCENARIO_VERSION_STALE"
     assert stale["choices"][0]["planned_date"] == "2027-02-04"
+
+
+def test_retirement_date_changes_manifest_fingerprint_without_rewriting_legacy(env):
+    from app.services.scenario_input_manifest_service import (
+        build_inert_manifest, validate_inert_manifest,
+    )
+    api, factory = env
+    with factory.begin() as db:
+        db.get(Client, 1).birth_date = date(1960, 1, 2)
+    scenario = api.post("/api/clients/1/scenario-drafts",
+                        json={"name": "Fingerprint"}).json()
+    with factory() as db:
+        legacy = build_inert_manifest(db, 1, scenario["scenario_id"])
+        assert "retirement_date" not in legacy
+        assert validate_inert_manifest(legacy) == legacy
+    changed = api.put(
+        f"/api/clients/1/scenario-drafts/{scenario['scenario_id']}/retirement-date",
+        json={"expected_version": 1, "retirement_date": "2027-01-02"})
+    assert changed.status_code == 200, changed.text
+    with factory() as db:
+        current = build_inert_manifest(db, 1, scenario["scenario_id"])
+        assert current["retirement_date"] == "2027-01-02"
+        assert current["manifest_fingerprint"] != legacy["manifest_fingerprint"]
+        assert validate_inert_manifest(current) == current

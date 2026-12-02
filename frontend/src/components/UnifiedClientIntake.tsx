@@ -89,7 +89,7 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
         <label>שם מלא<input required value={draft.display_name} onChange={e => setDraft({ ...draft, display_name: e.target.value })}/></label>
         <label>מספר זהות<input required value={draft.id_number} onChange={e => setDraft({ ...draft, id_number: e.target.value })}/></label>
         <label>תאריך לידה<HebrewDateInput value={draft.birth_date || ""} onChange={value => setDraft({ ...draft, birth_date: value || null })}/></label>
-        <label>מגדר<select value={draft.gender || ""} onChange={e => setDraft({ ...draft, gender: e.target.value || null })}><option value="">לא נבחר</option><option value="male">זכר</option><option value="female">נקבה</option></select></label>
+        <label>מגדר<select value={draft.gender || ""} onChange={e => setDraft({ ...draft, gender: e.target.value || null })}><option value="">לא נבחר</option><option value="male">זכר</option><option value="female">נקבה</option>{draft.gender && !["male", "female"].includes(draft.gender) && <option value={draft.gender}>ערך קודם: {draft.gender}</option>}</select></label>
         <label>מצב תעסוקה<select value={draft.employment_status || ""} onChange={e => setDraft({ ...draft, employment_status: (e.target.value || null) as M01EmploymentStatus | null })}>
           <option value="">לא תועד</option>{employmentOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>

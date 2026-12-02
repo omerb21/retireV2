@@ -138,6 +138,9 @@ def render_pdf(doc: dict) -> bytes:
               [[_he(d["component"]),_he(d["action"]),
                 _money(d["declared_amount"]),_date(d["effective_date"]),
                 _he(d["validation_state"])] for d in scenario["decisions"]])
+        for assumption in scenario.get("scenario_specific_assumptions", []):
+            story.append(_p("הנחה ייחודית: " + assumption["title"] + " - " + assumption["value"]
+                            + " (נימוק: " + assumption["rationale"] + ")"))
     if not doc["scenarios"]: story.append(_p("אין חלופות פעילות."))
     section("השוואת חלופות - מצב תכנון בלבד")
     table(["חלופה","החלטות שמורות","קצבה בתכנון","הון בתכנון","תוצאה כספית מאומתת"], [

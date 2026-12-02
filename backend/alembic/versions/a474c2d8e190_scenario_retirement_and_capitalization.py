@@ -33,6 +33,11 @@ def downgrade():
     )).scalar_one()
     if count:
         raise RuntimeError("CANNOT_DOWNGRADE_WITH_CAPITALIZATION_DECISIONS")
+    dated = bind.execute(sa.text(
+        "SELECT count(*) FROM scenario_drafts WHERE retirement_date IS NOT NULL"
+    )).scalar_one()
+    if dated:
+        raise RuntimeError("CANNOT_DOWNGRADE_WITH_SCENARIO_RETIREMENT_DATES")
     op.drop_constraint("ck_scenario_draft_decision_action",
                        "scenario_draft_decisions", type_="check")
     op.create_check_constraint("ck_scenario_draft_decision_action",

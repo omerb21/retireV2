@@ -1,0 +1,168 @@
+"""True browser workflow smoke on an ephemeral local PostgreSQL instance.
+
+No mocked frontend API and no customer data. Uses a synthetic XML source
+compatible with the existing component parser. Captures actual Chromium frames.
+Stage 6 remains disabled in local test mode; this is usability/workflow evidence,
+not a financial-engine acceptance or a production authentication test.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+from urllib.request import urlopen
+import time
+
+from playwright.sync_api import sync_playwright, expect
+
+BASE = "http://127.0.0.1:5174"
+ARTIFACTS = Path(os.environ.get("WORKFLOW_SCREENSHOTS", "/tmp/workflow-472-screenshots"))
+ARTIFACTS.mkdir(parents=True, exist_ok=True)
+
+XML = """<Root>
+<YeshutLakoach>
+<MISPAR-ZIHUY-LAKOACH>111222333</MISPAR-ZIHUY-LAKOACH>
+<SHEM-PRATI>לקוח</SHEM-PRATI><SHEM-MISHPACHA>סינתטי</SHEM-MISHPACHA>
+<TAARICH-LEIDA>19600102</TAARICH-LEIDA>
+</YeshutLakoach>
+<SHEM-YATZRAN>גוף בדיקה סינתטי</SHEM-YATZRAN>
+<Account><MISPAR-HESHBON>WORKFLOW-472-ACCOUNT</MISPAR-HESHBON>
+<SHEM-TOCHNIT>קופת גמל סינתטית</SHEM-TOCHNIT>
+<SUG-MUTZAR>3</SUG-MUTZAR>
+<TAARICH-NECHONUT-YITROT>20261201</TAARICH-NECHONUT-YITROT>
+<BlockItrot><Yitrot>
+<PerutYitraLeTkufa>
+<REKIV-ITRA-LETKUFA>2</REKIV-ITRA-LETKUFA>
+<KOD-TECHULAT-SHICHVA>1</KOD-TECHULAT-SHICHVA>
+<SACH-ITRA-LESHICHVA-BESHACH>100.00</SACH-ITRA-LESHICHVA-BESHACH>
+</PerutYitraLeTkufa>
+</Yitrot></BlockItrot>
+</Account></Root>""".encode("utf-8")
+
+
+def wait_http(url: str, seconds: int = 45) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            with urlopen(url, timeout=2) as response:
+                if response.status < 500:
+                    return
+        except Exception:
+            pass
+        time.sleep(0.4)
+    raise AssertionError("LOCAL_BROWSER_TEST_SERVICE_NOT_READY")
+
+
+def capture(page, name: str) -> None:
+    page.screenshot(path=str(ARTIFACTS / name), full_page=True, animations="disabled")
+
+
+def main() -> None:
+    wait_http(BASE + "/__retire_v2_test_identity")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1500, "height": 1050},
+                                locale="he-IL", device_scale_factor=1)
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(BASE + "/clients/new", wait_until="networkidle")
+            expect(page.get_by_role("heading", name="פתיחת תיק לקוח")).to_be_visible()
+            capture(page, "01-intake-form.png")
+
+            page.get_by_label("קובצי מסלקה (XML)").set_input_files({
+                "name": "synthetic-472.xml", "mimeType": "application/xml", "buffer": XML,
+            })
+            page.get_by_role("button", name="פתח תיק וקלוט את המוצרים").click()
+            expect(page.get_by_role("heading", name="התיק הפנסיוני")).to_be_visible(timeout=15000)
+            expect(page.get_by_text("קופת גמל סינתטית", exact=False).first).to_be_visible()
+            capture(page, "02-imported-pension-case.png")
+
+            url = page.url
+            match = re.search(r"/clients/(\d+)/workspace", url)
+            assert match, f"CLIENT_WORKSPACE_NAVIGATION_MISSING {url}"
+            client_id = int(match.group(1))
+            response = page.request.get(BASE + f"/api/clients/{client_id}/pension-products")
+            assert response.ok, response.text()
+            products = response.json()
+            assert len(products) == 1 and products[0]["product_name"] == "קופת גמל סינתטית", products
+            assert len(products[0]["components"]) == 11
+
+            page.get_by_role("button", name="3. נתונים משלימים").click()
+            expect(page.get_by_role("heading", name="נתונים משלימים")).to_be_visible()
+            capture(page, "03-supplement-categories.png")
+
+            page.get_by_role("button", name="4. תכנון תרחישים").click()
+            expect(page.get_by_role("heading", name="תכנון תרחישים")).to_be_visible()
+            page.get_by_label("שם חלופה חדשה").fill("חלופה א - קצבה")
+            page.get_by_role("button", name="צור ושמור חלופה").click()
+            expect(page.get_by_role("button", name=re.compile("חלופה א - קצבה"))).to_be_visible()
+            capture(page, "04-scenario-source-matrix.png")
+
+            target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
+            expect(target).to_be_visible()
+            target.click()
+            page.get_by_label("סכום להמרה").fill("60.00")
+            page.get_by_label("תאריך ביצוע מתוכנן").fill("15/12/2026")
+            page.get_by_role("button", name="שמור המרה בחלופה").click()
+            expect(page.get_by_text("קצבה מתוכננת", exact=False).first).to_be_visible()
+            capture(page, "05-scenario-a-saved-decision.png")
+
+            page.get_by_label("שם חלופה חדשה").fill("חלופה ב - הון")
+            page.get_by_role("button", name="צור ושמור חלופה").click()
+            expect(page.get_by_role("button", name=re.compile("חלופה ב - הון"))).to_be_visible()
+            target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
+            target.click()
+            page.get_by_label("יעד ההמרה").select_option("capital_asset")
+            page.get_by_label("סכום להמרה").fill("30.00")
+            page.get_by_label("תאריך ביצוע מתוכנן").fill("20/01/2027")
+            page.get_by_role("button", name="שמור המרה בחלופה").click()
+            expect(page.get_by_text("הקצאה הונית מתוכננת", exact=False).first).to_be_visible()
+            capture(page, "06-scenario-b-capital-decision.png")
+
+            scenarios = page.request.get(BASE + f"/api/clients/{client_id}/scenario-drafts")
+            assert scenarios.ok, scenarios.text()
+            saved = scenarios.json()
+            assert len(saved) == 2, saved
+            assert sorted((s["name"], len(s["decisions"])) for s in saved) == [
+                ("חלופה א - קצבה", 1), ("חלופה ב - הון", 1),
+            ], saved
+            first = next(s for s in saved if s["name"].startswith("חלופה א"))
+            second = next(s for s in saved if s["name"].startswith("חלופה ב"))
+            assert first["decisions"][0]["action"] == "pension"
+            assert first["decisions"][0]["amount"] == "60.00"
+            assert first["decisions"][0]["effective_date"] == "2026-12-15"
+            assert second["decisions"][0]["action"] == "capital_asset"
+            assert second["decisions"][0]["amount"] == "30.00"
+            assert second["decisions"][0]["effective_date"] == "2027-01-20"
+
+            page.reload(wait_until="networkidle")
+            expect(page.get_by_role("heading", name="תכנון תרחישים")).to_be_visible()
+            expect(page.get_by_role("button", name=re.compile("חלופה א - קצבה"))).to_be_visible()
+            expect(page.get_by_role("button", name=re.compile("חלופה ב - הון"))).to_be_visible()
+
+            page.get_by_role("button", name="5. תוצאות והשוואה").click()
+            expect(page.get_by_role("heading", name="תוצאות והשוואה")).to_be_visible()
+            expect(page.get_by_role("heading", name="השוואה מרכזית של חלופות")).to_be_visible()
+            capture(page, "07-scenario-comparison.png")
+
+            if errors:
+                raise AssertionError("BROWSER_RUNTIME_ERRORS: " + "; ".join(errors[:5]))
+            print("BROWSER_WORKFLOW_PASS", json.dumps({
+                "client_id": client_id,
+                "product_count": len(products),
+                "component_count": len(products[0]["components"]),
+                "scenario_count": len(saved),
+                "decisions": [first["decisions"][0]["action"], second["decisions"][0]["action"]],
+                "screenshots": sorted(p.name for p in ARTIFACTS.glob("*.png")),
+            }, ensure_ascii=False))
+        except Exception:
+            capture(page, "99-failure-last-screen.png")
+            raise
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

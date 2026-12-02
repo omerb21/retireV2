@@ -84,6 +84,38 @@ jobs:
         run: python -m pytest -q tests/test_workflow_472_pg16_consumer.py
         working-directory: backend
 
+  migration-pg16:
+    name: PostgreSQL 16 historical upgrade and downgrade safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: workflow_test
+          POSTGRES_PASSWORD: synthetic_workflow_only
+          POSTGRES_DB: retire_v2_migration_475
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workflow_test -d retire_v2_migration_475"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      WORKFLOW_475_MIGRATION_TEST_URL: postgresql+psycopg2://workflow_test:synthetic_workflow_only@127.0.0.1:5432/retire_v2_migration_475
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: Test upgrading previous schema with existing synthetic decisions
+        run: python -m pytest -q tests/test_workflow_475_migration_pg.py
+        working-directory: backend
+
   browser-postgresql:
     name: Browser workflow on ephemeral PostgreSQL 16
     runs-on: ubuntu-24.04

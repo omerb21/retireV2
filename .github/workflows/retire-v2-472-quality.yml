@@ -1,0 +1,46 @@
+name: Workflow 472 targeted validation
+
+on:
+  push:
+    branches:
+      - codex/471-workflow-simplification
+  pull_request:
+    branches:
+      - codex/415-unified-financial-completion
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend typecheck and affected tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: npm test -- src/components/ScenarioOverviewComparison.test.tsx src/components/ScenarioConversionMatrix.test.tsx src/pages/CreateClientScreen.test.tsx src/pages/RetirementWorkspaceScreen.test.tsx src/components/M12DraftReportPanel.test.tsx src/pages/EmploymentHistoryScreen.test.tsx src/pages/GrantsScreen.test.tsx src/pages/FixationInputScreen.test.tsx
+        working-directory: frontend
+
+  backend:
+    name: New client source intake tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - run: python -m pytest -q tests/test_workflow_client_intake_471.py
+        working-directory: backend

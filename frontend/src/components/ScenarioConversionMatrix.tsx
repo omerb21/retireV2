@@ -3,6 +3,7 @@ import type { PensionProduct } from "../api/pensionProductsApi";
 import type { DraftDecisionInput, ScenarioDraft } from "../api/scenarioDraftsApi";
 import { PORTFOLIO_COMPONENT_COLUMNS } from "./portfolioComponentColumns";
 import { HebrewDateInput } from "./HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
 import {
   buildPlanDecisions, buildPlanRows, planCents, planMoney, selectPlanScope,
   type PlanCell,
@@ -186,10 +187,10 @@ export function ScenarioConversionMatrix({
               {scenario.decisions.filter(d => d.source_component_id === cell.componentId).map(decision =>
                 <div key={decision.decision_id} className="scenario-conversion__saved">
                   <strong>{decision.action === "pension" ? "קצבה מתוכננת" : "הקצאה הונית מתוכננת"}</strong>
-                  <span> {planMoney(planCents(decision.amount) ?? 0n)} ₪, {decision.effective_date}</span>
+                  <span> {planCents(decision.amount) === null ? "נתון סכום לא תקין" : planMoney(planCents(decision.amount)!)} ₪, {formatIsoDate(decision.effective_date)}</span>
                   {decision.validation_state === "needs_revalidation" && <small>נדרשת בדיקה מחדש</small>}
-                  <button type="button" disabled={unable} onClick={() => onEditDecision?.(decision)}>ערוך החלטה</button>
-                  <button type="button" disabled={unable} onClick={() => onRemoveDecision?.(decision.decision_id)}>מחק החלטה</button>
+                  {onEditDecision && <button type="button" disabled={unable} onClick={() => onEditDecision(decision)}>ערוך החלטה</button>}
+                  {onRemoveDecision && <button type="button" disabled={unable} onClick={() => onRemoveDecision(decision.decision_id)}>מחק החלטה</button>}
                 </div>)}
             </td>)}
             <td><bdi>{display(product.reconciliation?.product_discrepancy)}</bdi></td>

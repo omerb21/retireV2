@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -55,6 +55,8 @@ from app.schemas.m01_case import (
     M01CaseUpdateRequest,
     M01CompletenessResponse,
 )
+from app.services.pension_product_import_service import extract_client_identity, import_source_batch
+from app.services.pension_product_service import PensionProductError
 from app.services.m01_case_service import (
     EMPLOYMENT_STATUSES,
     M01CaseError,
@@ -1561,6 +1563,74 @@ def create_client(payload: ClientCreateRequest, db: Session = Depends(get_db)) -
     db.refresh(client)
 
     return _client_to_response(client)
+
+
+@router.post("/intake-import")
+async def create_or_import_client_from_clearinghouse(
+    files: list[UploadFile],
+    db: Session = Depends(get_db),
+) -> dict:
+    """One transaction for identity-safe client creation/reuse and existing import.
+
+    Missing/ambiguous identity fails closed before any database mutation.
+    A client may be reused only on an exact stable identity match.
+    """
+    selected = [(file.filename or "source.xml", await file.read(26_214_401)) for file in files]
+    try:
+        identity = extract_client_identity(selected)
+        client = db.scalar(select(Client).where(
+            Client.id_number == identity["id_number"]
+        ).with_for_update())
+        created = client is None
+        if client is None:
+            client = Client(
+                display_name=identity["full_name"],
+                id_number=identity["id_number"],
+                birth_date=identity["birth_date"],
+                status=None,
+            )
+            db.add(client)
+            db.flush()
+        else:
+            if (client.display_name.strip() != identity["full_name"]
+                    or (identity["birth_date"] is not None
+                        and client.birth_date is not None
+                        and client.birth_date != identity["birth_date"])):
+                raise PensionProductError(
+                    "EXISTING_CLIENT_IDENTITY_CONFLICT",
+                    "הקובץ אינו תואם לפרטי הלקוח שכבר קיימים. לא בוצעה קליטה.",
+                    409,
+                )
+        batch = import_source_batch(
+            db, client.client_id, selected, "planner:clearinghouse-intake",
+        )
+        result = {
+            "client": _client_to_response(client).model_dump(mode="json"),
+            "created": created,
+            "import": batch,
+        }
+        db.commit()
+        return result
+    except PensionProductError as error:
+        db.rollback()
+        raise HTTPException(
+            error.status_code, detail={"code": error.code, "message": error.message},
+        ) from error
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(
+            409, detail={"code": "DUPLICATE_CLIENT_IDENTIFIER",
+                         "message": "קיים תיק בעל מספר זהות זה. יש לבדוק את שיוך המקור."},
+        ) from error
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            422, detail={"code": "INVALID_CLIENT_INTAKE_SOURCE",
+                         "message": "פרטי הקובץ אינם תקינים."},
+        ) from error
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.get("/{client_id}", response_model=ClientResponse)

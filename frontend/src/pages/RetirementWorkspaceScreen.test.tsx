@@ -345,15 +345,15 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     expect(savePensionProduct).not.toHaveBeenCalled();
   });
 
-  it("describes atomic CAS only for the four supported supplementary fact types", async () => {
+  it("explains write-conflict safety without displaying internal codes", async () => {
     open();
     await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
     fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
     const note = screen.getByRole("note");
-    expect(note).toHaveTextContent("שמירת היוונים בפועל, נכסי הון, הכנסות והוצאות שוטפות מוגנת בבקרת גרסה אטומית");
-    expect(note).toHaveTextContent("במקרה של התנגשות השמירה נדחית");
-    expect(note).toHaveTextContent("ההגנה חלה על פעולות אלו בלבד");
-    expect(note).not.toHaveTextContent("לא CAS אטומי");
+    expect(note).toHaveTextContent("שמירת נתונים מוגנת מפני דריסת שינויים");
+    expect(note).toHaveTextContent("תתבקש לרענן ולבדוק אותו לפני שמירה");
+    expect(note).not.toHaveTextContent("CAS");
+    expect(note).not.toHaveTextContent("PKG02");
   });
 
   it("uses workspace employment editing and labels legacy grant fallback explicitly", async () => {
@@ -410,7 +410,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
     await screen.findByText("מעסיק");
     fireEvent.click(screen.getByRole("button", { name: "תקן רשומת תעסוקה" }));
-    fireEvent.change(within(screen.getByRole("button", { name: "שמור תיקון תעסוקה" }).closest("form")!).getByLabelText("תאריך סיום"), { target: { value: "2019-01-01" } });
+    fireEvent.change(within(screen.getByRole("button", { name: "שמור תיקון תעסוקה" }).closest("form")!).getByLabelText("תאריך סיום"), { target: { value: "01/01/2019" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור תיקון תעסוקה" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("תאריך הסיום");
     expect(updateEmploymentRecord).not.toHaveBeenCalled();

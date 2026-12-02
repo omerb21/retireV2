@@ -167,7 +167,13 @@ def read(db: Session, client_id: int, scenario_id: str) -> dict:
                     and allocated.get((product.product_id, component.component_id),
                                       Decimal("0.00")) > component.balance):
                 item["validation_state"] = "needs_revalidation"
+    client = db.get(Client, client_id)
+    birth = client.birth_date if client else None
+    when = scenario.retirement_date
+    retirement_age = (when.year - birth.year - ((when.month, when.day) < (birth.month, birth.day))) if when and birth else None
     return {
+        "retirement_date": when.isoformat() if when else None,
+        "retirement_age": retirement_age,
         "scenario_id": scenario.scenario_id, "client_id": scenario.client_id,
         "name": scenario.name, "status": ("needs_revalidation" if scenario.status != "archived" and any(d["validation_state"] == "needs_revalidation" for d in output_decisions) else scenario.status), "version": scenario.version,
         "created_by": scenario.created_by, "updated_by": scenario.updated_by,
@@ -214,6 +220,19 @@ def create(db: Session, client_id: int, name: str, actor: str) -> dict:
     db.add(scenario)
     db.flush()
     return _revision(db, scenario, "create", actor)
+
+
+def change_retirement_date(db: Session, client_id: int, scenario_id: str, *,
+                           expected_version: int, retirement_date: date | None, actor: str) -> dict:
+    scenario = _scenario(db, client_id, scenario_id)
+    client = db.get(Client, client_id)
+    if retirement_date is not None:
+        if client is None or client.birth_date is None:
+            raise DraftError("RETIREMENT_DATE_REQUIRES_BIRTH_DATE", 422)
+        if retirement_date <= client.birth_date:
+            raise DraftError("RETIREMENT_DATE_BEFORE_BIRTH", 422)
+    _cas(db, scenario, expected_version, actor, retirement_date=retirement_date)
+    return _revision(db, scenario, "retirement_date", actor)
 
 
 def _cas(db: Session, scenario: ScenarioDraft, expected: int, actor: str, **values) -> None:
@@ -528,6 +547,10 @@ def archive(db: Session, client_id: int, scenario_id: str, expected: int, actor:
 def duplicate(db: Session, client_id: int, scenario_id: str, name: str, actor: str) -> dict:
     original = read(db, client_id, scenario_id)
     result = create(db, client_id, name, actor)
+    if original["retirement_date"] is not None:
+        result = change_retirement_date(db, client_id, result["scenario_id"],
+            expected_version=result["version"],
+            retirement_date=date.fromisoformat(original["retirement_date"]), actor=actor)
     if original["decisions"]:
         # New draft is intentionally unverified; no prior approvals carry over.
         from app.schemas.scenario_draft import DraftDecisionWrite, DraftReplace
@@ -541,5 +564,5 @@ def duplicate(db: Session, client_id: int, scenario_id: str, name: str, actor: s
             ) for d in original["decisions"]
         ]
         result = replace(db, client_id, result["scenario_id"],
-                         DraftReplace(name=name, expected_version=1, decisions=decisions), actor)
+                         DraftReplace(name=name, expected_version=result["version"], decisions=decisions), actor)
     return result

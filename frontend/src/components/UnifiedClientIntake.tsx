@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { HebrewDateInput } from "./HebrewDateInput";
 import { getClientProfile, updateClientCase, updateClientProfile, type ClientDetailItem, type M01CaseUpdatePayload, type M01EmploymentStatus, type ClientProfileUpdatePayload } from "../api/clientsApi";
 
 type Props = { client: ClientDetailItem; onUpdated: () => Promise<void> };
@@ -87,8 +88,8 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
       <div className="professional-workspace__edit-grid">
         <label>שם מלא<input required value={draft.display_name} onChange={e => setDraft({ ...draft, display_name: e.target.value })}/></label>
         <label>מספר זהות<input required value={draft.id_number} onChange={e => setDraft({ ...draft, id_number: e.target.value })}/></label>
-        <label>תאריך לידה<input type="date" value={draft.birth_date || ""} onChange={e => setDraft({ ...draft, birth_date: e.target.value || null })}/></label>
-        <label>מגדר<input value={draft.gender || ""} onChange={e => setDraft({ ...draft, gender: e.target.value || null })} placeholder="זכר / נקבה"/></label>
+        <label>תאריך לידה<HebrewDateInput value={draft.birth_date || ""} onChange={value => setDraft({ ...draft, birth_date: value || null })}/></label>
+        <label>מגדר<select value={draft.gender || ""} onChange={e => setDraft({ ...draft, gender: e.target.value || null })}><option value="">לא נבחר</option><option value="male">זכר</option><option value="female">נקבה</option></select></label>
         <label>מצב תעסוקה<select value={draft.employment_status || ""} onChange={e => setDraft({ ...draft, employment_status: (e.target.value || null) as M01EmploymentStatus | null })}>
           <option value="">לא תועד</option>{employmentOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
@@ -100,7 +101,7 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
           <option value="">טרם נקבע</option><option value="age">לפי גיל</option><option value="date">לפי תאריך</option>
         </select></label>
         {retirementMode === "age" && <label>גיל פרישה מתוכנן<input type="number" min={18} max={120} value={draft.planned_retirement_age ?? ""} onChange={e => setDraft({ ...draft, planned_retirement_age: e.target.value ? Number(e.target.value) : null })}/></label>}
-        {retirementMode === "date" && <label>תאריך פרישה מתוכנן<input type="date" value={draft.planned_retirement_date ?? ""} onChange={e => setDraft({ ...draft, planned_retirement_date: e.target.value || null })}/></label>}
+        {retirementMode === "date" && <label>תאריך פרישה מתוכנן<HebrewDateInput value={draft.planned_retirement_date ?? ""} onChange={value => setDraft({ ...draft, planned_retirement_date: value || null })}/></label>}
       </div>
       <div className="professional-workspace__actions"><button type="submit" disabled={busy}>{busy ? "שומר..." : "שמירת פרטי תיק"}</button></div>
     </form>

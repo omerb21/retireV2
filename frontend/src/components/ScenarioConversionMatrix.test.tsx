@@ -35,7 +35,7 @@ it("reports unsaved amounts and dates until save or cancel, including a failed s
     busy={false} onApply={onApply} onDirtyChange={onDirtyChange} />);
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
   fireEvent.change(screen.getByLabelText("סכום להמרה"), { target: { value: "42.50" } });
-  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "2029-02-03" } });
+  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "03/02/2029" } });
   expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   fireEvent.click(screen.getByRole("button", { name: "שמור המרה בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
@@ -54,7 +54,7 @@ it("shows the complete portfolio grid with one button per component and effectiv
   expect(screen.getAllByRole("columnheader")).toHaveLength(15);
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
   fireEvent.change(screen.getByLabelText("סכום להמרה"), { target: { value: "75.50" } });
-  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "2028-05-01" } });
+  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "01/05/2028" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור המרה בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
   expect(onApply).toHaveBeenCalledWith([expect.objectContaining({
@@ -71,7 +71,7 @@ it("saves an entire program with multiple components in one atomic draft call", 
     disabled={false} busy={false} onApply={onApply} />);
   fireEvent.click(screen.getByRole("button", { name: "המר תוכנית Program A" }));
   fireEvent.change(screen.getByLabelText("יעד ההמרה"), { target: { value: "capital_asset" } });
-  fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "2029-01-01" } });
+  fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "01/01/2029" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור 2 המרות בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
   expect(onApply.mock.calls[0][0]).toEqual([
@@ -87,7 +87,7 @@ it("saves an entire column spanning two distinct programs", async () => {
     product("p2", "Program B", { [second]: "90.00" }),
   ]} scenario={scenario} disabled={false} busy={false} onApply={onApply} />);
   fireEvent.click(screen.getByRole("button", { name: `המר טור ${PORTFOLIO_COMPONENT_COLUMNS[6][1]}` }));
-  fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "2030-04-02" } });
+  fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "02/04/2030" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור 2 המרות בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
   expect(onApply.mock.calls[0][0].map((row: { source_product_id: string }) => row.source_product_id))
@@ -121,13 +121,13 @@ it("lets every component in a whole-column conversion use a different amount and
   ]} scenario={scenario} disabled={false} busy={false} onApply={onApply} />);
   fireEvent.click(screen.getByRole("button", { name: `המר טור ${label}` }));
   fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), {
-    target: { value: "2030-01-01" },
+    target: { value: "01/01/2030" },
   });
   fireEvent.change(screen.getByLabelText(`סכום ${label} Program B`), {
     target: { value: "40.50" },
   });
   fireEvent.change(screen.getByLabelText(`תאריך ${label} Program B`), {
-    target: { value: "2031-08-25" },
+    target: { value: "25/08/2031" },
   });
   fireEvent.click(screen.getByRole("button", { name: "שמור 2 המרות בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());

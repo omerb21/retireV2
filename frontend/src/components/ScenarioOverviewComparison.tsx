@@ -137,7 +137,7 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
     <div style={{ overflowX: "auto" }}><table>
       <thead><tr><th scope="col">מדד</th>{available.map(s => <th key={s.scenario_id}>{s.name}</th>)}</tr></thead>
       <tbody>{metrics.map(metric => <tr key={metric.label}><th scope="row">{metric.label}</th>
-        {available.map(s => <td key={s.scenario_id}>{loading ? "טוען..." : metric.value(evidence[s.scenario_id], s)}</td>)}
+        {available.map(s => <td key={s.scenario_id}>{loading ? "טוען..." : s.retirement_date && metric.label !== "גיל פרישה" ? "ממתין לתוצאה מותאמת למועד החלופה" : metric.value(evidence[s.scenario_id], s)}</td>)}
       </tr>)}</tbody>
     </table></div>
     {!available.length && <p>לא נמצאו חלופות זמינות להשוואה.</p>}

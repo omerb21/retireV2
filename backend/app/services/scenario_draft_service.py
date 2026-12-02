@@ -202,6 +202,10 @@ def _revision(db: Session, scenario: ScenarioDraft, action: str, actor: str, *,
     prior_severance = _previous(db, scenario.scenario_id)
     if prior_severance:
         snapshot["severance_planning_decisions"] = prior_severance
+    from app.services.scenario_specific_assumptions_service import _previous as previous_assumptions
+    prior_assumptions = previous_assumptions(db, scenario.scenario_id)
+    if prior_assumptions:
+        snapshot["scenario_specific_assumptions"] = prior_assumptions
     if audit_extra is not None:
         snapshot = {**snapshot, **audit_extra}
     db.add(ScenarioDraftRevision(

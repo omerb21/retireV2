@@ -50,9 +50,9 @@ function startGrantMutation(operation: "create" | "update" | "delete") {
     fireEvent.change(screen.getByLabelText("שם המעסיק"), { target: { value: "Created" } });
     fireEvent.change(screen.getByLabelText("מספר תיק ניכויים של המעסיק"), { target: { value: "WF" } });
     fireEvent.change(screen.getByLabelText("סכום מענק פטור"), { target: { value: "1" } });
-    fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "2020-01-01" } });
-    fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "2010-01-01" } });
-    fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "2020-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "01/01/2020" } });
+    fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "01/01/2010" } });
+    fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "01/01/2020" } });
     fireEvent.click(screen.getByRole("button", { name: "הוספת מענק" }));
   } else if (operation === "update") {
     fireEvent.click(screen.getByRole("button", { name: "עריכת מענק" }));
@@ -118,9 +118,9 @@ describe("GrantsScreen", () => {
     fireEvent.change(screen.getByLabelText("שם המעסיק"), { target: { value: "Employer" } });
     fireEvent.change(screen.getByLabelText("מספר תיק ניכויים של המעסיק"), { target: { value: "WF" } });
     fireEvent.change(screen.getByLabelText("סכום מענק פטור"), { target: { value: "1" } });
-    fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "2020-01-01" } });
-    fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "2010-01-01" } });
-    fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "2020-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "01/01/2020" } });
+    fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "01/01/2010" } });
+    fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "01/01/2020" } });
     fireEvent.click(screen.getByRole("button", { name: "הוספת מענק" }));
     fireEvent.click(screen.getByRole("button", { name: "Switch B" }));
     await screen.findByText("לא נמצאו מענקים.");
@@ -206,9 +206,9 @@ describe("GrantsScreen", () => {
       fireEvent.change(screen.getByLabelText("שם המעסיק"), { target: { value: "Created" } });
       fireEvent.change(screen.getByLabelText("מספר תיק ניכויים של המעסיק"), { target: { value: "WF" } });
       fireEvent.change(screen.getByLabelText("סכום מענק פטור"), { target: { value: "1" } });
-      fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "2020-01-01" } });
-      fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "2010-01-01" } });
-      fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "2020-01-01" } });
+      fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "01/01/2020" } });
+      fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "01/01/2010" } });
+      fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "01/01/2020" } });
       fireEvent.click(screen.getByRole("button", { name: "הוספת מענק" }));
     } else if (operation === "update") {
       fireEvent.click(screen.getByRole("button", { name: "עריכת מענק" }));
@@ -383,9 +383,9 @@ describe("GrantsScreen", () => {
     fireEvent.change(screen.getByLabelText("שם המעסיק"), { target: { value: "New Employer" } });
     fireEvent.change(screen.getByLabelText("מספר תיק ניכויים של המעסיק"), { target: { value: "WF-2" } });
     fireEvent.change(screen.getByLabelText("סכום מענק פטור"), { target: { value: "9000" } });
-    fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "2022-01-01" } });
-    fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "2021-01-01" } });
-    fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "2022-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "01/01/2022" } });
+    fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "01/01/2021" } });
+    fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "01/01/2022" } });
     fireEvent.click(screen.getByRole("button", { name: "הוספת מענק" }));
 
     await waitFor(() => {
@@ -459,9 +459,9 @@ describe("GrantsScreen", () => {
     await screen.findByText("לא נמצאו מענקים.");
     fireEvent.change(screen.getByLabelText("שם המעסיק"), { target: { value: "Employer" } });
     fireEvent.change(screen.getByLabelText("מספר תיק ניכויים של המעסיק"), { target: { value: "WF" } });
-    fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "2022-01-01" } });
-    fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "2021-01-01" } });
-    fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "2022-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך קבלת המענק"), { target: { value: "01/01/2022" } });
+    fireEvent.change(screen.getByLabelText("תאריך תחילת העסקה"), { target: { value: "01/01/2021" } });
+    fireEvent.change(screen.getByLabelText("תאריך סיום העסקה"), { target: { value: "01/01/2022" } });
     fireEvent.submit(screen.getByRole("button", { name: "הוספת מענק" }).closest("form") as HTMLFormElement);
 
     await waitFor(() => {

@@ -46,10 +46,12 @@ export function CreateClientScreen() {
     try {
       const result = await importClientFromClearinghouse(files);
       const exceptions = result.import.diagnostics.flatMap(row =>
-        row.diagnostics.filter(item => item && typeof item === "object"
-          && (("unresolved" in item && item.unresolved === true)
-            || ("code" in item && ["unmapped_layer", "ambiguous_field"].includes(String(item.code))))
-          .map(() => row.filename));
+        row.diagnostics.filter(item => {
+          if (!item || typeof item !== "object") return false;
+          const diagnostic = item as { unresolved?: unknown; code?: unknown };
+          return diagnostic.unresolved === true
+            || ["unmapped_layer", "ambiguous_field"].includes(String(diagnostic.code ?? ""));
+        }).map(() => row.filename));
       navigate(`/clients/${result.client.client_id}/workspace?step=portfolio`, {
         state: {
           importSummary: {

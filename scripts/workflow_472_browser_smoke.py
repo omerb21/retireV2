@@ -153,6 +153,18 @@ def main() -> None:
             expect(page.get_by_role("heading", name="תוצאות והשוואה")).to_be_visible()
             expect(page.get_by_role("heading", name="השוואה מרכזית של חלופות")).to_be_visible()
             capture(page, "07-scenario-comparison.png")
+            page.get_by_label("חלופה מועדפת").select_option(first["scenario_id"])
+            page.get_by_label("נימוק מקצועי (לא חובה)").fill(
+                "חלופת בדיקה סינתטית עם הקצאה לקצבה, ללא מס או נטו."
+            )
+            page.get_by_role("button", name="שמור בחירה").click()
+            expect(page.get_by_text("בחירה שמורה:", exact=False)).to_be_visible()
+            capture(page, "08-preferred-scenario.png")
+
+            page.get_by_role("button", name="הפק טיוטת תכנון פרישה").click()
+            expect(page.get_by_role("heading", name="תכנון פרישה אישי")).to_be_visible(timeout=15000)
+            expect(page.get_by_text("טיוטה - לא מסמך תכנון סופי")).to_be_visible()
+            capture(page, "09-m12-draft-preview.png")
 
             if errors:
                 raise AssertionError("BROWSER_RUNTIME_ERRORS: " + "; ".join(errors[:5]))

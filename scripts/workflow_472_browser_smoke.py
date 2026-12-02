@@ -61,7 +61,7 @@ def capture(page, name: str) -> None:
 def main() -> None:
     wait_http(BASE + "/__retire_v2_test_identity")
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, args=["--no-sandbox"])
+        browser = playwright.chromium.launch(channel="chrome", headless=True, args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1500, "height": 1050},
                                 locale="he-IL", device_scale_factor=1)
         errors = []

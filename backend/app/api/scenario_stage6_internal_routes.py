@@ -115,7 +115,7 @@ def read_workflow_financial_evidence(
         return error(request, 422, "WORKFLOW_SCENARIO_INPUT_INVALID")
     if month is not None:
         from re import fullmatch
-        if not fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", month):
+        if not fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month):
             return error(request, 422, "WORKFLOW_COMPARISON_MONTH_INVALID")
     from app.services.scenario_unified_engine_binding_service import (
         build_unified_scenario_engine_bindings,

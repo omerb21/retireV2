@@ -121,3 +121,34 @@ export function buildPlanDecisions(
     };
   });
 }
+
+/** Split one source between the two decision actions supported by the closed
+ * ScenarioDraft contract.  This is not a withdrawal or a commutation. */
+export function buildSplitPlanDecisions(
+  rows: PlanRow[],
+  selectedKey: string,
+  pensionAmount: string,
+  pensionDate: string,
+  capitalAssetAmount: string,
+  capitalAssetDate: string,
+): DraftDecisionInput[] {
+  const lookup = new Map(rows.flatMap(row => row.cells.map(cell => [cell.key, cell] as const)));
+  const cell = lookup.get(selectedKey);
+  const pension = planCents(pensionAmount);
+  const capital = planCents(capitalAssetAmount);
+  if (!cell || !cell.componentId || cell.blocked || cell.available === null || cell.available <= 0n) {
+    throw Error("היתרה שנבחרה אינה זמינה לפיצול. יש לטעון מחדש.");
+  }
+  if (pension === null || pension <= 0n || capital === null || capital <= 0n) {
+    throw Error("כל חלק בפיצול חייב להיות סכום חיובי עם עד שתי ספרות אחרי הנקודה.");
+  }
+  if (pension + capital > cell.available) {
+    throw Error("סכומי הפיצול חורגים מהיתרה הפנויה של הרכיב.");
+  }
+  return [
+    buildPlanDecisions(rows, [selectedKey], "pension", pensionDate, planMoney(pension))[0],
+    buildPlanDecisions(
+      rows, [selectedKey], "capital_asset", capitalAssetDate, planMoney(capital),
+    )[0],
+  ];
+}

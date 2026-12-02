@@ -64,6 +64,46 @@ it("shows the complete portfolio grid with one button per component and effectiv
   expect(p.components[second]).toBe("200.00");
 });
 
+it("saves a split with separate exact amounts and dates and leaves the residual unallocated", async () => {
+  const onApply = vi.fn().mockResolvedValue(true);
+  const p = product("p1", "Program A", { [second]: "200.00" });
+  render(<ScenarioConversionMatrix products={[p]} scenario={scenario}
+    disabled={false} busy={false} onApply={onApply} />);
+  fireEvent.click(screen.getByRole("button", {
+    name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A`,
+  }));
+  fireEvent.change(screen.getByLabelText("יעד ההמרה"), { target: { value: "split" } });
+  fireEvent.change(screen.getByLabelText("סכום לקצבה (₪)"), { target: { value: "75.50" } });
+  fireEvent.change(screen.getByLabelText("מועד תחילת קצבה מתוכנן"), { target: { value: "01/05/2028" } });
+  fireEvent.change(screen.getByLabelText("סכום לנכס הוני (₪)"), { target: { value: "44.25" } });
+  fireEvent.change(screen.getByLabelText("מועד הקצאה לנכס הוני"), { target: { value: "15/06/2029" } });
+  fireEvent.click(screen.getByRole("button", { name: "שמור פיצול בחלופה" }));
+  await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
+  expect(onApply).toHaveBeenCalledWith([
+    expect.objectContaining({ amount: "75.50", action: "pension", effective_date: "2028-05-01" }),
+    expect.objectContaining({ amount: "44.25", action: "capital_asset", effective_date: "2029-06-15" }),
+  ]);
+  expect(p.components[second]).toBe("200.00");
+});
+
+it("blocks an overallocated split before invoking the draft writer", async () => {
+  const onApply = vi.fn().mockResolvedValue(true);
+  const p = product("p1", "Program A", { [second]: "100.00" });
+  render(<ScenarioConversionMatrix products={[p]} scenario={scenario}
+    disabled={false} busy={false} onApply={onApply} />);
+  fireEvent.click(screen.getByRole("button", {
+    name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A`,
+  }));
+  fireEvent.change(screen.getByLabelText("יעד ההמרה"), { target: { value: "split" } });
+  fireEvent.change(screen.getByLabelText("סכום לקצבה (₪)"), { target: { value: "60.00" } });
+  fireEvent.change(screen.getByLabelText("מועד תחילת קצבה מתוכנן"), { target: { value: "01/05/2028" } });
+  fireEvent.change(screen.getByLabelText("סכום לנכס הוני (₪)"), { target: { value: "40.01" } });
+  fireEvent.change(screen.getByLabelText("מועד הקצאה לנכס הוני"), { target: { value: "15/06/2029" } });
+  fireEvent.click(screen.getByRole("button", { name: "שמור פיצול בחלופה" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("חורגים מהיתרה");
+  expect(onApply).not.toHaveBeenCalled();
+});
+
 it("saves an entire program with multiple components in one atomic draft call", async () => {
   const onApply = vi.fn().mockResolvedValue(true);
   const p = product("p1", "Program A", { [first]: "100.00", [second]: "200.00" });

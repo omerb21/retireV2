@@ -5,7 +5,8 @@ import { PORTFOLIO_COMPONENT_COLUMNS } from "./portfolioComponentColumns";
 import { HebrewDateInput } from "./HebrewDateInput";
 import { formatIsoDate } from "../utils/dateFormat";
 import {
-  buildPlanDecisions, buildPlanRows, planCents, planMoney, selectPlanScope,
+  buildPlanDecisions, buildPlanRows, buildSplitPlanDecisions,
+  planCents, planMoney, selectPlanScope,
   type PlanCell,
 } from "./scenarioConversionPlan";
 
@@ -31,14 +32,20 @@ export function ScenarioConversionMatrix({
   const rows = useMemo(() => buildPlanRows(products, scenario.decisions), [products, scenario.decisions]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [scope, setScope] = useState("רכיב בודד");
-  const [target, setTarget] = useState<DraftDecisionInput["action"]>("pension");
+  const [target, setTarget] = useState<DraftDecisionInput["action"] | "split">("pension");
   const [when, setWhen] = useState("");
   const [partial, setPartial] = useState("");
+  const [splitPensionAmount, setSplitPensionAmount] = useState("");
+  const [splitPensionDate, setSplitPensionDate] = useState("");
+  const [splitCapitalAmount, setSplitCapitalAmount] = useState("");
+  const [splitCapitalDate, setSplitCapitalDate] = useState("");
   const [rowDates, setRowDates] = useState<Record<string, string>>({});
   const [rowAmounts, setRowAmounts] = useState<Record<string, string>>({});
   const [issue, setIssue] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const pendingInput = chosen.length > 0 || saving || when !== "" || partial !== ""
+    || splitPensionAmount !== "" || splitPensionDate !== ""
+    || splitCapitalAmount !== "" || splitCapitalDate !== ""
     || target !== "pension" || Object.keys(rowDates).length > 0 || Object.keys(rowAmounts).length > 0;
   useEffect(() => {
     onDirtyChange?.(pendingInput);
@@ -50,8 +57,11 @@ export function ScenarioConversionMatrix({
   );
   const total = selectedCells.reduce((sum, cell) => sum + (cell.available ?? 0n), 0n);
   const unable = disabled || busy || saving;
-  const datesReady = chosen.length === 1 ? !!when : chosen.length > 1
-    && chosen.every(key => !!(rowDates[key] ?? when));
+  const datesReady = target === "split"
+    ? chosen.length === 1 && !!splitPensionDate && !!splitCapitalDate
+      && !!splitPensionAmount && !!splitCapitalAmount
+    : chosen.length === 1 ? !!when : chosen.length > 1
+      && chosen.every(key => !!(rowDates[key] ?? when));
 
   useEffect(() => {
     if (!initialSource) return;
@@ -103,11 +113,16 @@ export function ScenarioConversionMatrix({
     try {
       // Each selected source may have its own amount and execution date.
       // A bulk plan remains a single atomic, versioned draft replacement.
-      const decisions = chosen.length > 1
-        ? chosen.flatMap(key => buildPlanDecisions(
+      const decisions = target === "split"
+        ? buildSplitPlanDecisions(
+            rows, chosen[0] ?? "", splitPensionAmount, splitPensionDate,
+            splitCapitalAmount, splitCapitalDate,
+          )
+        : chosen.length > 1
+          ? chosen.flatMap(key => buildPlanDecisions(
             rows, [key], target, rowDates[key] ?? when, rowAmounts[key] ?? "",
           ))
-        : buildPlanDecisions(rows, chosen, target, when, partial);
+          : buildPlanDecisions(rows, chosen, target, when, partial);
       if (scenario.decisions.length + decisions.length > 500) {
         throw Error("יותר מדי החלטות בחלופה זו.");
       }
@@ -119,6 +134,10 @@ export function ScenarioConversionMatrix({
         setPartial("");
         setWhen("");
         setTarget("pension");
+        setSplitPensionAmount("");
+        setSplitPensionDate("");
+        setSplitCapitalAmount("");
+        setSplitCapitalDate("");
         setRowDates({});
         setRowAmounts({});
         setScope("רכיב בודד");
@@ -181,12 +200,12 @@ export function ScenarioConversionMatrix({
                   onClick={() => chooseOne(cell)}>
                   <bdi>{planMoney(cell.balance)}</bdi>
                   <small>הוקצה: {planMoney(cell.allocated)} ₪</small>
-                  {cell.available !== null && <small>נותר לתכנון: {planMoney(cell.available)} ₪</small>}
+                  {cell.available !== null && <small>נשאר במוצר (יתרה לא מוקצית): {planMoney(cell.available)} ₪</small>}
                   {cell.blocked && <small>{cell.blocked}</small>}
                 </button>}
               {scenario.decisions.filter(d => d.source_component_id === cell.componentId).map(decision =>
                 <div key={decision.decision_id} className="scenario-conversion__saved">
-                  <strong>{decision.action === "pension" ? "קצבה מתוכננת" : "הקצאה הונית מתוכננת"}</strong>
+                  <strong>{decision.action === "pension" ? "קצבה מתוכננת" : "הקצאה לנכס הוני מתוכננת"}</strong>
                   <span> {planCents(decision.amount) === null ? "נתון סכום לא תקין" : planMoney(planCents(decision.amount)!)} ₪, {formatIsoDate(decision.effective_date)}</span>
                   {decision.validation_state === "needs_revalidation" && <small>נדרשת בדיקה מחדש</small>}
                   {onEditDecision && <button type="button" disabled={unable} onClick={() => onEditDecision(decision)}>ערוך החלטה</button>}
@@ -207,20 +226,35 @@ export function ScenarioConversionMatrix({
         <p>{chosen.length ? `יתרה פנויה נבחרת: ${planMoney(total)} ₪` : "בחירה אינה משנה את התיק. השמירה מוסיפה החלטות תכנון בלבד."}</p>
       </div>
       <label>יעד ההמרה
-        <select value={target} disabled={unable} onChange={event => setTarget(event.target.value as DraftDecisionInput["action"])}>
+        <select value={target} disabled={unable} onChange={event =>
+          setTarget(event.target.value as DraftDecisionInput["action"] | "split")}>
           <option value="pension">לקצבה</option>
-          <option value="capital_asset">להון</option>
+          <option value="capital_asset">הקצאה לנכס הוני — לא משיכה או היוון</option>
+          <option value="split" disabled={chosen.length !== 1}>פיצול בין קצבה לנכס הוני</option>
         </select>
       </label>
-      <label>{chosen.length > 1 ? "ברירת מחדל לתאריך ביצוע" : "תאריך ביצוע מתוכנן"}
+      {target !== "split" && <label>{chosen.length > 1 ? "ברירת מחדל לתאריך ביצוע" : "תאריך ביצוע מתוכנן"}
         <HebrewDateInput value={when} disabled={unable} onChange={setWhen} />
-      </label>
-      {chosen.length === 1 && <label>סכום להמרה (₪)
+      </label>}
+      {target !== "split" && chosen.length === 1 && <label>סכום להמרה (₪)
         <input inputMode="decimal" value={partial} disabled={unable}
           onChange={event => setPartial(event.target.value)}
           aria-label="סכום להמרה" />
       </label>}
-      {chosen.length > 1 && <div className="scenario-conversion__bulk-detail"
+      {target === "split" && chosen.length === 1 && <div className="scenario-conversion__bulk-detail"
+        aria-label="פיצול יתרה בין פעולות נתמכות">
+        <h4>פיצול יתרה</h4>
+        <p>כל חלק נשמר כהחלטת תכנון נפרדת. היתרה שלא הוקצתה נשארת במוצר ואינה החלטה כספית נוספת.</p>
+        <label>סכום לקצבה (₪) <input inputMode="decimal" value={splitPensionAmount}
+          disabled={unable} onChange={event => setSplitPensionAmount(event.target.value)} /></label>
+        <label>מועד תחילת קצבה מתוכנן <HebrewDateInput value={splitPensionDate}
+          disabled={unable} onChange={setSplitPensionDate} /></label>
+        <label>סכום לנכס הוני (₪) <input inputMode="decimal" value={splitCapitalAmount}
+          disabled={unable} onChange={event => setSplitCapitalAmount(event.target.value)} /></label>
+        <label>מועד הקצאה לנכס הוני <HebrewDateInput value={splitCapitalDate}
+          disabled={unable} onChange={setSplitCapitalDate} /></label>
+      </div>}
+      {target !== "split" && chosen.length > 1 && <div className="scenario-conversion__bulk-detail"
         aria-label="תזמון המרות לפי רכיב">
         <h4>סכומים ומועדים לכל רכיב</h4>
         <p>כל רכיב ניתן לתזמון בנפרד. התאריך הכללי חל רק על רכיבים ללא תאריך משלהם.</p>
@@ -242,13 +276,21 @@ export function ScenarioConversionMatrix({
         </table>
       </div>}
       <button type="submit" disabled={unable || !chosen.length || !datesReady}>
-        {saving ? "שומר..." : chosen.length > 1 ? `שמור ${chosen.length} המרות בחלופה` : "שמור המרה בחלופה"}
+        {saving ? "שומר..." : target === "split" ? "שמור פיצול בחלופה"
+          : chosen.length > 1 ? `שמור ${chosen.length} המרות בחלופה` : "שמור המרה בחלופה"}
       </button>
       {pendingInput && <button type="button" disabled={unable} onClick={() => {
         setChosen([]); setPartial(""); setWhen(""); setTarget("pension");
+        setSplitPensionAmount(""); setSplitPensionDate("");
+        setSplitCapitalAmount(""); setSplitCapitalDate("");
         setRowDates({}); setRowAmounts({}); setIssue(null);
       }}>בטל בחירה</button>}
       {issue && <p className="scenario-conversion__error" role="alert">{issue}</p>}
+      <p className="professional-workspace__boundary">
+        משיכת פיצויים מתוכננת נשמרת בחוזה הפיצויים הקיים באזור הבא.
+        הקצאה לנכס הוני אינה משיכה ואינה היוון. היוון מתוכנן אינו זמין ללא חוזה קנוני ייעודי.
+        {" "}<a href="#scenario-severance-planning">עבור לתכנון משיכת פיצויים</a>
+      </p>
     </form>
   </section>;
 }

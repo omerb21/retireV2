@@ -164,7 +164,7 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
   const existingKeys = new Set(uniqueSources.map(source => key(source.source_kind, source.source_id)));
   const unavailable = (snapshot?.choices ?? []).filter(item =>
     !existingKeys.has(key(item.source_kind, item.source_id)));
-  return <section aria-label="תכנון פיצויים ומענקים" className="scenario-workflow">
+  return <section id="scenario-severance-planning" aria-label="תכנון פיצויים ומענקים" className="scenario-workflow" tabIndex={-1}>
     <h4>פיצויים ומענקים - החלטות בחלופה</h4>
     <p className="professional-workspace__boundary">
       בחירות תכנון בלבד. אין כאן אישור רצף, פטור ממס, משיכה מותרת, תשלום בפועל או סכום נטו.

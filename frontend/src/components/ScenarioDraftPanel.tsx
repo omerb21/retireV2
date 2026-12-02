@@ -476,6 +476,10 @@ export function ScenarioDraftPanel({
           const index = active.decisions.findIndex(d => d.decision_id === id);
           if (index >= 0) void remove(index);
         }} />}
+      {view === "planning" && <ScenarioSeverancePlanningPanel
+        key={`severance:${clientId}:${active.scenario_id}`}
+        clientId={clientId} scenario={active} products={products}
+        onSaved={async id => { await reload(id); }} />}
       {view === "planning" && editingDecisionId !== null && <div>
         {<form onSubmit={addDecision} aria-label="עריכת המרה מתוכננת">
           <h4>עריכת המרה</h4>
@@ -493,10 +497,6 @@ export function ScenarioDraftPanel({
       {view === "planning" && <details className="professional-workspace__advanced">
         <summary>הכרעות פיצויים, מענקים וקיבוע זכויות לפעולות שנבחרו</summary>
         <p>בדיקות מקצועיות הנדרשות לצורך תוצאה כשירה. הנתונים וההחלטות שנשמרו בחלופה אינם מוזנים מחדש.</p>
-        <ScenarioSeverancePlanningPanel
-          key={`severance:${clientId}:${active.scenario_id}`}
-          clientId={clientId} scenario={active} products={products}
-          onSaved={async id => { await reload(id); }} />
         <ScenarioFixationProfessionalReviewPanel
           key={`fixation-review:${clientId}:${active.scenario_id}`}
           clientId={clientId} scenario={active}
@@ -528,7 +528,7 @@ export function ScenarioDraftPanel({
       <summary>החלטות שמורות וכלי בדיקה מקצועית ({active.decisions.length})</summary>
       <ul className="scenario-conversion__saved">{active.decisions.map((decision, index) => <li key={decision.decision_id}>
         <strong>{sources.find(item => item.componentId === decision.source_component_id)?.label ?? decision.component_code}</strong>
-        {" "} - {decision.amount} ₪ {decision.action === "pension" ? "לקצבה" : "להון"}
+        {" "} - {decision.amount} ₪ {decision.action === "pension" ? "לקצבה" : "לנכס הוני (לא משיכה או היוון)"}
         {" "} - ביצוע מתוכנן: {formatIsoDate(decision.effective_date)}
         <details><summary>בדיקות מקור והרשאות</summary><SavedDecisionEvidence key={`${clientId}:${active.scenario_id}:${active.version}:${decision.decision_id}`}
           clientId={clientId} scenarioId={active.scenario_id} scenarioVersion={active.version} decision={decision}/></details>

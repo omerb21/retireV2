@@ -395,11 +395,11 @@ def replace(db: Session, client_id: int, scenario_id: str, payload, actor: str) 
                 or choice.get("choice") != "PLANNED_WITHDRAWAL"
                 or choice.get("planned_amount_ils") is None):
             continue
-        component = components.get(choice["source_id"])
+        component = components.get(choice["source_id"]) or db.get(PensionProductComponent, choice["source_id"])
         if component is None:
             raise DraftError("SEVERANCE_SOURCE_MISSING_REVALIDATION_REQUIRED", 422)
-        product = products.get(component.product_id)
-        if product is None:
+        product = products.get(component.product_id) or db.get(PensionProduct, component.product_id)
+        if product is None or product.client_id != client_id:
             raise DraftError("SEVERANCE_SOURCE_MISSING_REVALIDATION_REQUIRED", 422)
         key = (product.product_id, component.component_id)
         combined = amounts_by_source.get(key, Decimal("0.00")) + Decimal(choice["planned_amount_ils"])

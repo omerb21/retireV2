@@ -119,6 +119,7 @@ export function ScenarioDraftPanel({
   const [localSelected, setLocalSelected] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [rename, setRename] = useState("");
+  const [retirementDateInput, setRetirementDateInput] = useState("");
   const [editingDecisionId, setEditingDecisionId] = useState<string | null>(null);
   const [source, setSource] = useState("");
   const [amount, setAmount] = useState("");
@@ -188,6 +189,7 @@ export function ScenarioDraftPanel({
     return () => { admissionEpoch.current++; controller.abort(); };
   }, [clientId, active?.scenario_id, active?.version, admissionRefresh]);
   const visibleAdmission = admission?.identity === admissionIdentity ? admission : null;
+  useEffect(() => { setRetirementDateInput(active?.retirement_date ?? ""); }, [clientId, active?.scenario_id, active?.retirement_date]);
   function selectScenario(id: string, savedByCreate = false) {
     if (!savedByCreate && id !== selected && (formDirty || conversionDirty)) {
       setError("יש לשמור או לבטל את קלט התכנון לפני החלפת חלופה.");
@@ -430,6 +432,11 @@ export function ScenarioDraftPanel({
     {view === "results" && <M11PreferredScenarioPanel key={clientId} clientId={clientId}
       scenarios={visibleDrafts} onChooseScenario={selectScenario}/>}
     {active && <div>
+      {view === "planning" && <form onSubmit={event => { event.preventDefault(); if (busy) return; setBusy(true); setError(null); void setScenarioRetirementDate(clientId, active, retirementDateInput || null).then(() => reload(active.scenario_id)).catch(cause => setError(cause instanceof Error ? cause.message : "לא ניתן לשמור מועד פרישה.")).finally(() => setBusy(false)); }}>
+        <label>מועד פרישה בחלופה <input type="date" value={retirementDateInput} onChange={event => setRetirementDateInput(event.target.value)} disabled={busy || active.status !== "draft"} /></label>
+        <button type="submit" disabled={busy || active.status !== "draft" || retirementDateInput === (active.retirement_date ?? "")}>שמור מועד פרישה בחלופה</button>
+        <p>מועד הפרישה נשמר לחלופה בלבד. מועד תחילת הקצבה ומועדי המשיכה מוגדרים בנפרד.</p>
+      </form>}
       {view === "results" && <h3>{active.name}</h3>}
       <details aria-label="בדיקות תקינות מקצועיות" className="professional-workspace__boundary">
         <summary>מצב כשירות התוצאות והשלמות נדרשות</summary>

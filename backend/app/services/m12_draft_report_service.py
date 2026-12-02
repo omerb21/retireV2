@@ -13,6 +13,7 @@ from app.models.missing_data_item import MissingDataItem
 from app.models.scenario_draft import ScenarioDraft, ScenarioDraftDecision
 from app.models.m11_preferred_scenario import M11PreferredScenarioRevision
 from app.services.scenario_draft_service import DraftError
+from app.services.scenario_specific_assumptions_service import _previous as _scenario_assumptions
 
 
 def build_with_unified_financial_evidence(db: Session, client_id: int) -> dict:
@@ -276,6 +277,7 @@ def build(db: Session, client_id: int) -> dict:
             "name": s.name, "version": s.version, "status": s.status,
             "retirement_date": _value(s.retirement_date),
             "preferred": bool(history and history.scenario_id == s.scenario_id),
+            "scenario_specific_assumptions": _scenario_assumptions(db, s.scenario_id),
             "decisions": sorted(decisions_by_scenario[s.scenario_id],
                                 key=lambda d: (d["component"], d["effective_date"], d["action"])),
         } for s in scenarios],

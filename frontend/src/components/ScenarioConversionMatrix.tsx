@@ -4,6 +4,7 @@ import type { DraftDecisionInput, ScenarioDraft } from "../api/scenarioDraftsApi
 import { PORTFOLIO_COMPONENT_COLUMNS } from "./portfolioComponentColumns";
 import { HebrewDateInput } from "./HebrewDateInput";
 import { formatIsoDate } from "../utils/dateFormat";
+import { ScenarioSeverancePlanningPanel } from "./ScenarioSeverancePlanningPanel";
 import {
   buildPlanDecisions, buildPlanRows, buildSplitPlanDecisions,
   planCents, planMoney, selectPlanScope,
@@ -11,6 +12,8 @@ import {
 } from "./scenarioConversionPlan";
 
 interface Props {
+  clientId: number;
+  onSeveranceSaved: (scenarioId: string) => Promise<void>;
   products: PensionProduct[];
   scenario: ScenarioDraft;
   disabled: boolean;
@@ -26,11 +29,12 @@ const display = (value: string | null | undefined) =>
 
 /** Portfolio-shaped planning only; conversion always remains in the scenario draft. */
 export function ScenarioConversionMatrix({
-  products, scenario, disabled, busy, initialSource, onApply, onDirtyChange,
+  clientId, onSeveranceSaved, products, scenario, disabled, busy, initialSource, onApply, onDirtyChange,
   onEditDecision, onRemoveDecision,
 }: Props) {
   const rows = useMemo(() => buildPlanRows(products, scenario.decisions), [products, scenario.decisions]);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [severanceSource, setSeveranceSource] = useState<string | null>(null);
   const [scope, setScope] = useState("רכיב בודד");
   const [target, setTarget] = useState<DraftDecisionInput["action"] | "split">("pension");
   const [when, setWhen] = useState("");
@@ -203,6 +207,10 @@ export function ScenarioConversionMatrix({
                   {cell.available !== null && <small>נשאר במוצר (יתרה לא מוקצית): {planMoney(cell.available)} ₪</small>}
                   {cell.blocked && <small>{cell.blocked}</small>}
                 </button>}
+              {PORTFOLIO_COMPONENT_COLUMNS.slice(0, 5).some(([code]) => code === cell.code) && cell.componentId &&
+                <button type="button" disabled={unable} onClick={() => setSeveranceSource(cell.componentId)}>
+                  תכנון פיצויים מרכיב זה
+                </button>}
               {scenario.decisions.filter(d => d.source_component_id === cell.componentId).map(decision =>
                 <div key={decision.decision_id} className="scenario-conversion__saved">
                   <strong>{decision.action === "pension" ? "קצבה מתוכננת" : decision.action === "capitalization_planned" ? "היוון מתוכנן" : "הקצאה לנכס הוני מתוכננת"}</strong>
@@ -220,6 +228,12 @@ export function ScenarioConversionMatrix({
         </tbody>
       </table>
     </div>
+    {severanceSource && <section aria-label="החלטות פיצויים מתוך טבלת המוצרים">
+      <button type="button" onClick={() => setSeveranceSource(null)}>סגור תכנון פיצויים</button>
+      <ScenarioSeverancePlanningPanel key={`${clientId}:${scenario.scenario_id}:${severanceSource}`}
+        clientId={clientId} scenario={scenario} products={products}
+        sourceComponentId={severanceSource} onSaved={onSeveranceSaved} />
+    </section>}
     <form className="scenario-conversion__plan" onSubmit={event => void save(event)}>
       <div>
         <strong>{chosen.length ? `${scope} - ${chosen.length} רכיבים` : "בחר מה להמיר בטבלה"}</strong>
@@ -288,9 +302,8 @@ export function ScenarioConversionMatrix({
       }}>בטל בחירה</button>}
       {issue && <p className="scenario-conversion__error" role="alert">{issue}</p>}
       <p className="professional-workspace__boundary">
-        משיכת פיצויים מתוכננת נשמרת בחוזה הפיצויים הקיים באזור הבא.
-        הקצאה לנכס הוני אינה משיכה ואינה היוון. היוון מתוכנן אינו זמין ללא חוזה קנוני ייעודי.
-        {" "}<a href="#scenario-severance-planning">עבור לתכנון משיכת פיצויים</a>
+        משיכת פיצויים נערכת מתוך רכיב המקור בטבלה ונשמרת בחוזה הפיצויים הקיים.
+        הקצאה לנכס הוני אינה משיכה או היוון; היוון מתוכנן נשמר ללא חישוב תקבול.
       </p>
     </form>
   </section>;

@@ -156,7 +156,7 @@ def validate_inert_manifest(value: object) -> dict:
             or decision.get("component_code") not in COMPONENT_CODES
             or decision_id in seen
             or not _canonical_positive_money(decision.get("amount"))
-            or decision.get("action") not in {"pension", "capital_asset"}
+            or decision.get("action") not in {"pension", "capital_asset", "capitalization_planned"}
             or not _canonical_date(decision.get("effective_date"))
             or decision.get("validation_state") not in {"unverified", "needs_revalidation"}
             or not (decision.get("product_version_at_review") is None

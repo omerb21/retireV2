@@ -392,7 +392,6 @@ def replace(db: Session, client_id: int, scenario_id: str, payload, actor: str) 
     from app.services.scenario_severance_planning_service import _previous
     for choice in _previous(db, scenario_id):
         if (choice.get("source_kind") != "pension_component"
-                or choice.get("choice") != "PLANNED_WITHDRAWAL"
                 or choice.get("planned_amount_ils") is None):
             continue
         component = components.get(choice["source_id"]) or db.get(PensionProductComponent, choice["source_id"])

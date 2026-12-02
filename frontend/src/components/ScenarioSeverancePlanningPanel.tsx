@@ -194,7 +194,7 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
             </select>
           </label>
           {selected && selected.choice !== "UNDECIDED" && <label>
-            סכום מתוכנן (₪), לא חובה{" "}
+            {selected.choice === "PLANNED_WITHDRAWAL" ? "סכום משיכה מתוכנן (₪), חובה" : "סכום מתוכנן (₪), לא חובה"}{" "}
             <input inputMode="decimal" value={selected.planned_amount_ils ?? ""}
               disabled={!editable || source.capacity === null}
               onChange={event => setAmount(source, event.target.value)}

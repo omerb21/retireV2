@@ -55,6 +55,17 @@ describe("scenario portfolio-shaped conversion planning", () => {
     }]);
   });
 
+  it("keeps planned capitalization distinct from capital asset without inventing a receipt", () => {
+    const source = makeProduct("a", { [reward]: "100.00" });
+    const rows = buildPlanRows([source], []);
+    const key = selectPlanScope(rows, { productId: "a", code: reward });
+    const decisions = buildPlanDecisions(rows, key, "capitalization_planned", "2027-03-15", "20.00");
+    expect(decisions).toEqual([expect.objectContaining({
+      action: "capitalization_planned", amount: "20.00", effective_date: "2027-03-15",
+    })]);
+    expect(source.components[reward]).toBe("100.00");
+  });
+
   it("splits one component exactly between the two supported draft actions", () => {
     const source = makeProduct("a", { [reward]: "100.00" });
     const rows = buildPlanRows([source], []);

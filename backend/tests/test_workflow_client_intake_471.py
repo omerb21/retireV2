@@ -1,9 +1,10 @@
 """Focused workflow case intake: existing importer, single transaction, fail closed."""
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from app.api.clients_routes import router as client_router
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 from app.db.session import get_db
-from app.main import app
 from app.models.client import Client
 from app.models.pension_product import PensionProduct, PensionProductComponent
 from app.services.pension_product_import_service import extract_client_identity
@@ -41,6 +42,8 @@ def test_atomic_case_import_idempotent_preserves_imported_components(engine):
     def override():
         with factory() as db:
             yield db
+    app = FastAPI()
+    app.include_router(client_router)
     app.dependency_overrides[get_db] = override
     try:
         with TestClient(app) as api:
@@ -76,6 +79,8 @@ def test_invalid_file_does_not_create_partial_client(engine):
     def override():
         with factory() as db:
             yield db
+    app = FastAPI()
+    app.include_router(client_router)
     app.dependency_overrides[get_db] = override
     try:
         with TestClient(app) as api:
@@ -95,6 +100,8 @@ def test_existing_id_with_conflicting_identity_is_blocked_before_import(engine):
     def override():
         with factory() as db:
             yield db
+    app = FastAPI()
+    app.include_router(client_router)
     app.dependency_overrides[get_db] = override
     try:
         with TestClient(app) as api:

@@ -205,7 +205,7 @@ export function ScenarioConversionMatrix({
                 </button>}
               {scenario.decisions.filter(d => d.source_component_id === cell.componentId).map(decision =>
                 <div key={decision.decision_id} className="scenario-conversion__saved">
-                  <strong>{decision.action === "pension" ? "קצבה מתוכננת" : "הקצאה לנכס הוני מתוכננת"}</strong>
+                  <strong>{decision.action === "pension" ? "קצבה מתוכננת" : decision.action === "capitalization_planned" ? "היוון מתוכנן" : "הקצאה לנכס הוני מתוכננת"}</strong>
                   <span> {planCents(decision.amount) === null ? "נתון סכום לא תקין" : planMoney(planCents(decision.amount)!)} ₪, {formatIsoDate(decision.effective_date)}</span>
                   {decision.validation_state === "needs_revalidation" && <small>נדרשת בדיקה מחדש</small>}
                   {onEditDecision && <button type="button" disabled={unable} onClick={() => onEditDecision(decision)}>ערוך החלטה</button>}
@@ -229,6 +229,7 @@ export function ScenarioConversionMatrix({
         <select value={target} disabled={unable} onChange={event =>
           setTarget(event.target.value as DraftDecisionInput["action"] | "split")}>
           <option value="pension">לקצבה</option>
+          <option value="capitalization_planned">היוון מתוכנן (תקבול אינו מחושב)</option>
           <option value="capital_asset">הקצאה לנכס הוני — לא משיכה או היוון</option>
           <option value="split" disabled={chosen.length !== 1}>פיצול בין קצבה לנכס הוני</option>
         </select>

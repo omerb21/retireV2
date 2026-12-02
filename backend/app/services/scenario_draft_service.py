@@ -386,6 +386,26 @@ def replace(db: Session, client_id: int, scenario_id: str, payload, actor: str) 
         resolved.append((row, product, component, fingerprint,
                          stale, version))
 
+    # Combine allocations against the existing severance planning revision.
+    # A component cannot be simultaneously allocated to draft conversions and
+    # a planned severance withdrawal beyond its reported source balance.
+    from app.services.scenario_severance_planning_service import _previous
+    for choice in _previous(db, scenario_id):
+        if (choice.get("source_kind") != "pension_component"
+                or choice.get("choice") != "PLANNED_WITHDRAWAL"
+                or choice.get("planned_amount_ils") is None):
+            continue
+        component = components.get(choice["source_id"])
+        if component is None:
+            raise DraftError("SEVERANCE_SOURCE_MISSING_REVALIDATION_REQUIRED", 422)
+        product = products.get(component.product_id)
+        if product is None:
+            raise DraftError("SEVERANCE_SOURCE_MISSING_REVALIDATION_REQUIRED", 422)
+        key = (product.product_id, component.component_id)
+        combined = amounts_by_source.get(key, Decimal("0.00")) + Decimal(choice["planned_amount_ils"])
+        if combined > component.balance:
+            raise DraftError("SEVERANCE_COMPONENT_OVERALLOCATED", 422)
+
     # Existing selections are *not* financial authority, but must survive a
     # separate conversion being added to the scenario. After the version CAS,
     # retag only unchanged, still-current choices to the new draft version.

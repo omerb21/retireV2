@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { PensionProduct } from "../api/pensionProductsApi";
 import type { DraftDecisionInput, ScenarioDraft } from "../api/scenarioDraftsApi";
 import { PORTFOLIO_COMPONENT_COLUMNS } from "./portfolioComponentColumns";
+import { HebrewDateInput } from "./HebrewDateInput";
 import {
   buildPlanDecisions, buildPlanRows, planCents, planMoney, selectPlanScope,
   type PlanCell,
@@ -130,7 +131,7 @@ export function ScenarioConversionMatrix({
   return <section className="scenario-conversion" aria-label="תכנון המרות בטבלת היתרות">
     <div className="scenario-conversion__heading">
       <div>
-        <h3>המרות מתוך טבלת היתרות</h3>
+        <h3>הקצאת יתרות בחלופה</h3>
         <p>לחץ על יתרה להמרה פרטנית, על שם התוכנית להמרת תוכנית שלמה, או על כותרת טור להמרת כל הטור.</p>
       </div>
       <span>יתרות המקור נשארות ללא שינוי</span>
@@ -175,7 +176,8 @@ export function ScenarioConversionMatrix({
                   className={"professional-workspace__cell" + (chosen.includes(cell.key) ? " is-selected" : "")}
                   onClick={() => chooseOne(cell)}>
                   <bdi>{planMoney(cell.balance)}</bdi>
-                  {cell.allocated > 0n && <small>הוקצה: {planMoney(cell.allocated)}</small>}
+                  <small>הוקצה: {planMoney(cell.allocated)} ₪</small>
+                  {cell.available !== null && <small>נותר לתכנון: {planMoney(cell.available)} ₪</small>}
                   {cell.blocked && <small>{cell.blocked}</small>}
                 </button>}
             </td>)}
@@ -199,8 +201,7 @@ export function ScenarioConversionMatrix({
         </select>
       </label>
       <label>{chosen.length > 1 ? "ברירת מחדל לתאריך ביצוע" : "תאריך ביצוע מתוכנן"}
-        <input type="date" value={when} disabled={unable}
-          onChange={event => setWhen(event.target.value)} />
+        <HebrewDateInput value={when} disabled={unable} onChange={setWhen} />
       </label>
       {chosen.length === 1 && <label>סכום להמרה (₪)
         <input inputMode="decimal" value={partial} disabled={unable}
@@ -221,10 +222,10 @@ export function ScenarioConversionMatrix({
               aria-label={`סכום ${cell.label} ${cell.productName}`}
               value={rowAmounts[cell.key] ?? planMoney(cell.available ?? 0n)}
               onChange={event => setRowAmounts(old => ({ ...old, [cell.key]: event.target.value }))}/></td>
-            <td><input type="date" disabled={unable}
-              aria-label={`תאריך ${cell.label} ${cell.productName}`}
+            <td><HebrewDateInput disabled={unable}
+              ariaLabel={`תאריך ${cell.label} ${cell.productName}`}
               value={rowDates[cell.key] ?? when}
-              onChange={event => setRowDates(old => ({ ...old, [cell.key]: event.target.value }))}/></td>
+              onChange={value => setRowDates(old => ({ ...old, [cell.key]: value }))}/></td>
           </tr>)}</tbody>
         </table>
       </div>}

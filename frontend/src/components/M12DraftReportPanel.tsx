@@ -163,6 +163,19 @@ export function M12DraftReportPanel({ clientId }: Props) {
               </tr>) : <tr><td colSpan={5}>לא תועדו החלטות בחלופה.</td></tr>}</tbody></table>
           </section>) : <p>{missing}</p>}
         </section>
+        <section><h2>השוואת חלופות לפי החלטות שמורות</h2>
+          <p>השוואה זו מציגה החלטות שנרשמו בלבד. היא אינה השוואת הכנסות נטו או ערך נוכחי.</p>
+          <table><thead><tr><th>חלופה</th><th>הקצאות לקצבה</th><th>הקצאות להון</th><th>תוצאה כספית מאומתת</th></tr></thead>
+            <tbody>{current.scenarios.map(s => <tr key={s.scenario_id}>
+              <td>{s.name}{s.preferred ? " (מועדפת)" : ""}</td>
+              <td>{s.decisions.filter(d => d.action === "pension").length}</td>
+              <td>{s.decisions.filter(d => d.action === "capital_asset").length}</td>
+              <td>{financial && s.scenario_id === financial.scenario_id && s.version === financial.scenario_version
+                ? "קיימת ראיה פיננסית חלקית בחלופה המועדפת"
+                : "טרם הופקה תוצאה כשירה להשוואה"}</td>
+            </tr>)}</tbody>
+          </table>
+        </section>
         <section><h2>הנחות מקצועיות</h2>
           {current.assumptions.length ? <ul>{current.assumptions.map((a,i)=>
             <li key={i}>{a.title}: {a.value}. {a.rationale}</li>)}</ul> : <p>{missing}</p>}

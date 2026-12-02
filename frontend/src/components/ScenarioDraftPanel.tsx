@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { PensionProduct } from "../api/pensionProductsApi";
 import { preserveEditedDecisionId } from "./scenarioDraftEdit";
 import { ScenarioStage6Panel } from "./ScenarioStage6Panel";
+import { HebrewDateInput } from "./HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
 import { ScenarioConversionMatrix } from "./ScenarioConversionMatrix";
 import { previewDraftDecision, type CheckedPermissionComponent } from "../api/scenarioDraftPermissionApi";
 import { ScenarioSeverancePlanningPanel } from "./ScenarioSeverancePlanningPanel";
@@ -423,11 +425,12 @@ export function ScenarioDraftPanel({
         {item.name}{item.status === "archived" ? " (בארכיון)" : ""}
       </button>)}
     </div>}
-    {view === "planning" && <M11PreferredScenarioPanel key={clientId} clientId={clientId}
+    {view === "results" && <M11PreferredScenarioPanel key={clientId} clientId={clientId}
       scenarios={visibleDrafts} onChooseScenario={selectScenario}/>}
     {active && <div>
       {view === "results" && <h3>{active.name}</h3>}
-      <section aria-label="ראיית קבלה לחישוב" className="professional-workspace__boundary">
+      <details aria-label="בדיקות תקינות מקצועיות" className="professional-workspace__boundary">
+        <summary>מצב כשירות התוצאות והשלמות נדרשות</summary>
         <h3>מצב בדיקת קבלה של חלופה שמורה</h3>
         <p>חלופה: {active.name} | מזהה: <bdi>{active.scenario_id}</bdi> | גרסה: {active.version} | מצב טיוטה: {active.status}</p>
         <p>בדיקת השרת היא ראיה מוגבלת לקריאה בלבד, ולא אישור מקצועי או הרשאה לחישוב.</p>
@@ -456,7 +459,7 @@ export function ScenarioDraftPanel({
             </>}
         <p>יתרות והקצאות בתכנון אינן חישוב מס, נטו או הרשאת ביצוע. תחזית ברוטו תוצג רק עם ראיות חישוב תקפות.</p>
         <button type="button" onClick={() => setAdmissionRefresh(n => n + 1)}>רענן ראיית קבלה (קריאה בלבד)</button>
-      </section>
+      </details>
       {view === "planning" && <ScenarioConversionMatrix
         key={`${clientId}:${active.scenario_id}`}
         products={products} scenario={active} disabled={active.status !== "draft"}
@@ -498,7 +501,7 @@ export function ScenarioDraftPanel({
             <option value="pension">קצבה — טיוטה</option>
             <option value="capital_asset">הון — טיוטה</option>
           </select></label>
-          <label>תאריך תכנון <input type="date" value={effectiveDate} onChange={event => setEffectiveDate(event.target.value)}/></label>
+          <label>תאריך תכנון <HebrewDateInput value={effectiveDate} onChange={setEffectiveDate}/></label>
           <button type="submit" disabled={busy || !source || !exactAmount(amount) || !effectiveDate}>שמור שינוי</button>
           <button type="button" onClick={() => { setEditingDecisionId(null); setAmount(""); }}>בטל עריכה</button>
         </form>}
@@ -507,9 +510,9 @@ export function ScenarioDraftPanel({
       <ul className="scenario-conversion__saved">{active.decisions.map((decision, index) => <li key={decision.decision_id}>
         <strong>{sources.find(item => item.componentId === decision.source_component_id)?.label ?? decision.component_code}</strong>
         {" "} - {decision.amount} ₪ {decision.action === "pension" ? "לקצבה" : "להון"}
-        {" "} - ביצוע מתוכנן: {decision.effective_date}
-        <SavedDecisionEvidence key={`${clientId}:${active.scenario_id}:${active.version}:${decision.decision_id}`}
-          clientId={clientId} scenarioId={active.scenario_id} scenarioVersion={active.version} decision={decision}/>
+        {" "} - ביצוע מתוכנן: {formatIsoDate(decision.effective_date)}
+        <details><summary>בדיקות מקור והרשאות</summary><SavedDecisionEvidence key={`${clientId}:${active.scenario_id}:${active.version}:${decision.decision_id}`}
+          clientId={clientId} scenarioId={active.scenario_id} scenarioVersion={active.version} decision={decision}/></details>
         {active.status !== "archived" && <>
           <button disabled={busy} type="button" onClick={() => beginEdit(decision)}>ערוך</button>
           <button disabled={busy} type="button" onClick={() => void remove(index)}>מחק המרה</button>

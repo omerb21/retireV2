@@ -117,7 +117,7 @@ jobs:
       - name: Create schema in disposable CI database only (no migrations)
         working-directory: backend
         run: |
-          python -c "from app.db.base import Base,load_all_models; from sqlalchemy import create_engine; load_all_models(); Base.metadata.create_all(create_engine(__import__('os').environ['DATABASE_URL']))"
+          python workflow_472_browser_schema.py
       - name: Start real local API and test-mode frontend
         run: |
           (cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 > /tmp/workflow-472-backend.log 2>&1 &)

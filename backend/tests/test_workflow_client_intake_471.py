@@ -117,3 +117,19 @@ def test_existing_id_with_conflicting_identity_is_blocked_before_import(engine):
                     PensionProduct.client_id == 1)) == 0
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+def test_wrapped_header_identity_is_supported_but_account_identity_is_rejected():
+    account = source(layers=layer("2", "1", "100.00"))
+    person = (b"<YeshutLakoach><MISPAR-ZIHUY-LAKOACH>111222333</MISPAR-ZIHUY-LAKOACH>"
+              b"<SHEM-PRATI>Test</SHEM-PRATI><SHEM-MISHPACHA>Person</SHEM-MISHPACHA>"
+              b"</YeshutLakoach>")
+    wrapped = account.replace(b"<Root>", b"<Root><Koteret>" + person + b"</Koteret>", 1)
+    assert extract_client_identity([("wrapped.xml", wrapped)])["id_number"] == "111222333"
+    inside_account = account.replace(b"<Account>", b"<Account>" + person, 1)
+    try:
+        extract_client_identity([("wrong-account.xml", inside_account)])
+        assert False, "product-contained identity must never create a client"
+    except PensionProductError as error:
+        assert error.code == "CLIENT_IDENTITY_NOT_UNIQUE"
+
+

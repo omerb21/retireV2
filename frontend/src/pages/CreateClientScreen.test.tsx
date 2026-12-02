@@ -184,7 +184,7 @@ describe("CreateClientScreen", () => {
     const xml = new File(["<Root />"], "unknown.xml", { type: "application/xml" });
     fireEvent.change(screen.getByLabelText("קובצי מסלקה (XML)"), { target: { files: [xml] } });
     fireEvent.click(screen.getByRole("button", { name: "פתח תיק וקלוט את המוצרים" }));
-    expect(await screen.findByText(/CLIENT_IDENTITY_NOT_UNIQUE/)).toBeInTheDocument();
+    expect(await screen.findByText("לא נמצאה ישות לקוח יחידה")).toBeInTheDocument();
     expect(screen.getByText("פתיחה ידנית")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

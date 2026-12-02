@@ -105,7 +105,10 @@ def main() -> None:
             target.click()
             page.get_by_label("סכום להמרה").fill("60.00")
             page.get_by_label("תאריך ביצוע מתוכנן").fill("15/12/2026")
-            page.get_by_role("button", name="שמור המרה בחלופה").click()
+            submit = page.get_by_role("button", name="שמור המרה בחלופה")
+            expect(submit).to_be_enabled()
+            submit.focus()
+            submit.press("Enter")
             expect(page.get_by_text("קצבה מתוכננת", exact=False).first).to_be_visible()
             capture(page, "05-scenario-a-saved-decision.png")
 
@@ -118,7 +121,10 @@ def main() -> None:
             page.get_by_label("יעד ההמרה").select_option("capital_asset")
             page.get_by_label("סכום להמרה").fill("30.00")
             page.get_by_label("תאריך ביצוע מתוכנן").fill("20/01/2027")
-            page.get_by_role("button", name="שמור המרה בחלופה").click()
+            submit = page.get_by_role("button", name="שמור המרה בחלופה")
+            expect(submit).to_be_enabled()
+            submit.focus()
+            submit.press("Enter")
             expect(page.get_by_text("הקצאה הונית מתוכננת", exact=False).first).to_be_visible()
             capture(page, "06-scenario-b-capital-decision.png")
 

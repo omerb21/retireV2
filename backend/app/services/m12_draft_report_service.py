@@ -151,6 +151,10 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
         },
     }
     out["calculation_traceability"] = "unified_snapshot_draft_only"
+    # The first-stage warning says that no computed scenario results are shown.
+    # It is no longer accurate when the verified 415 appendix was attached.
+    out["warnings"] = [warning for warning in out["warnings"]
+                       if not warning.startswith("אין שיוך מאומת לחלופה של ריצות M09/M10")]
     out["draft"] = True
     out["warnings"].append(
         "תוצאות תכנון מאוחדות, שאינן אישור מוסדי או תוכנית פרישה סופית."

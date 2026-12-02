@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
+import { HebrewDateInput } from "../components/HebrewDateInput";
 
 import {
   ApiTransportError,
@@ -342,10 +343,9 @@ export function GrantsScreen() {
         <p>
           <label>
             תאריך קבלת המענק
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.grantReceiptDate}
-              onChange={(event) => setFormState((current) => ({ ...current, grantReceiptDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, grantReceiptDate: value }))}
               required
             />
           </label>
@@ -353,10 +353,9 @@ export function GrantsScreen() {
         <p>
           <label>
             תאריך תחילת העסקה
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.employmentStartDate}
-              onChange={(event) => setFormState((current) => ({ ...current, employmentStartDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, employmentStartDate: value }))}
               required
             />
           </label>
@@ -364,10 +363,9 @@ export function GrantsScreen() {
         <p>
           <label>
             תאריך סיום העסקה
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.employmentEndDate}
-              onChange={(event) => setFormState((current) => ({ ...current, employmentEndDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, employmentEndDate: value }))}
               required
             />
           </label>

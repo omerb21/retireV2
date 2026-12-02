@@ -33,6 +33,9 @@ def build_with_unified_financial_evidence(db: Session, client_id: int) -> dict:
         selected = [r for r in draft["scenarios"] if r["preferred"]]
         if len(selected) != 1:
             return draft
+        if selected[0].get("retirement_date") is not None:
+            draft["warnings"].append("חישוב מותאם למועד הפרישה של החלופה טרם אומת; מוצגות החלטות התכנון בלבד.")
+            return draft
         from app.services.scenario_snapshot_candidate_service import _build_pair_in_snapshot
         from app.services.scenario_snapshot_candidate_service import ScenarioSnapshotError
         from app.services.scenario_unified_engine_binding_service import _assemble_bound
@@ -82,6 +85,7 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
             or candidates[0].get("version") != identity["scenario_version"]
             or candidates[0].get("version") != preferred.get("version_at_selection")
             or candidates[0].get("scenario_id") != identity.get("scenario_id")
+            or candidates[0].get("retirement_date") is not None
             or not isinstance(bound.get("result_fingerprint"), str)
             or len(bound["result_fingerprint"]) != 64
             or set(bound.get("domain_results", {})) != set(FINANCIAL_DOMAINS)):

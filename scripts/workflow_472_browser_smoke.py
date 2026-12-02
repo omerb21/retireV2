@@ -30,6 +30,7 @@ XML = """<Root>
 <Account><MISPAR-HESHBON>WORKFLOW-472-ACCOUNT</MISPAR-HESHBON>
 <SHEM-TOCHNIT>קופת גמל סינתטית</SHEM-TOCHNIT>
 <SUG-MUTZAR>3</SUG-MUTZAR>
+<ERECH-PIDION-PITZUIM-MAASIK-NOCHECHI>100.00</ERECH-PIDION-PITZUIM-MAASIK-NOCHECHI>
 <TAARICH-NECHONUT-YITROT>20261201</TAARICH-NECHONUT-YITROT>
 <BlockItrot><Yitrot>
 <PerutYitraLeTkufa>
@@ -142,6 +143,24 @@ def main() -> None:
             page.get_by_label("תאריך ביצוע מתוכנן").fill("21/01/2027")
             page.get_by_role("button", name="שמור המרה בחלופה").click()
             expect(page.locator(".scenario-conversion__saved strong").filter(has_text="היוון מתוכנן").first).to_be_visible()
+            page.get_by_role("button", name="תכנון פיצויים מרכיב זה").first.click()
+            expect(page.get_by_label("החלטות פיצויים מתוך טבלת המוצרים")).to_be_visible()
+            page.get_by_label("החלטה בחלופה").select_option("PLANNED_WITHDRAWAL")
+            page.get_by_label("סכום משיכה מתוכנן").fill("40.00")
+            page.get_by_label("מועד משיכה מתוכנן").fill("2027-02-04")
+            page.get_by_role("button", name="שמור החלטות פיצויים בחלופה").click()
+            expect(page.get_by_text("בחירה שמורה - תכנון בלבד")).to_be_visible()
+            capture(page, "06b-inline-severance.png")
+            page.get_by_role("button", name="סגור תכנון פיצויים").click()
+
+            page.get_by_text("הנחות ייחודיות לחלופה (לפי הצורך)").click()
+            page.get_by_label("נושא", exact=True).fill("הנחת רגישות")
+            page.get_by_label("ערך ההנחה", exact=True).fill("2.5%")
+            page.get_by_label("נימוק מקצועי", exact=True).fill("בדיקה סינתטית של חלופה ב")
+            page.get_by_role("button", name="שמור הנחה לחלופה").click()
+            expect(page.get_by_text("הנחת רגישות: 2.5%", exact=False)).to_be_visible()
+            capture(page, "06c-scenario-specific-assumptions.png")
+
 
 
             scenarios = page.request.get(BASE + f"/api/clients/{client_id}/scenario-drafts")

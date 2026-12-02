@@ -5,6 +5,7 @@ import { ScenarioStage6Panel } from "./ScenarioStage6Panel";
 import { HebrewDateInput } from "./HebrewDateInput";
 import { formatIsoDate } from "../utils/dateFormat";
 import { ScenarioConversionMatrix } from "./ScenarioConversionMatrix";
+import { ScenarioSpecificAssumptionsPanel } from "./ScenarioSpecificAssumptionsPanel";
 import { previewDraftDecision, type CheckedPermissionComponent } from "../api/scenarioDraftPermissionApi";
 
 import { ScenarioFixationProfessionalReviewPanel } from "./ScenarioFixationProfessionalReviewPanel";
@@ -469,6 +470,9 @@ export function ScenarioDraftPanel({
         <p>יתרות והקצאות בתכנון אינן חישוב מס, נטו או הרשאת ביצוע. תחזית ברוטו תוצג רק עם ראיות חישוב תקפות.</p>
         <button type="button" onClick={() => setAdmissionRefresh(n => n + 1)}>רענן ראיית קבלה (קריאה בלבד)</button>
       </details>
+      {view === "planning" && <ScenarioSpecificAssumptionsPanel
+        key={`specific-assumptions:${clientId}:${active.scenario_id}`}
+        clientId={clientId} scenario={active} onSaved={async id => { await reload(id); }} />}
       {view === "planning" && <ScenarioConversionMatrix
         key={`${clientId}:${active.scenario_id}`}
         clientId={clientId} onSeveranceSaved={async id => { await reload(id); }}

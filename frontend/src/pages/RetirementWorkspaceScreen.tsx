@@ -197,8 +197,8 @@ export function RetirementWorkspaceScreen() {
         return;
       }
       const entries = [
-        groups[0].map(item => ({ client_id: item.client_id, title: item.employer_name, detail: item.work_start_date + " עד " + (item.work_end_date ?? "כיום") })),
-        groups[1].map(item => ({ client_id: item.client_id, title: item.employer_name ?? "מענק ללא שם מעסיק", detail: "מועד קבלה: " + item.grant_receipt_date + " · מענק פטור מדווח: " + (item.exempt_grant_amount ?? "לא נמסר") })),
+        groups[0].map(item => ({ client_id: item.client_id, title: item.employer_name, detail: formatIsoDate(item.work_start_date) + " עד " + (formatIsoDate(item.work_end_date) || "כיום") })),
+        groups[1].map(item => ({ client_id: item.client_id, title: item.employer_name ?? "מענק ללא שם מעסיק", detail: "מועד קבלה: " + formatIsoDate(item.grant_receipt_date) + " · מענק פטור מדווח: " + (item.exempt_grant_amount ?? "לא נמסר") })),
         groups[2].map(item => ({ client_id: item.client_id, title: item.source_label ?? "היוון בפועל", detail: "מועד: " + item.capitalization_date + " · סכום: " + item.amount })),
         groups[3].map(item => ({ client_id: item.client_id, title: item.asset_description, detail: "שווי ידוע: " + (item.known_value_amount ?? "לא נמסר") + " · מצב: " + heLabel(item.verification_state) })),
         groups[4].map(item => ({ client_id: item.client_id, title: item.description, detail: "סכום מדווח: " + item.amount + " · " + heLabel(item.frequency) + " · " + heLabel(item.amount_basis) })),
@@ -827,7 +827,7 @@ export function RetirementWorkspaceScreen() {
         {employmentEdit && supplement?.clientId === clientId && <form onSubmit={saveEmployment}>
           <h3>{employmentCreating ? "הוספת רשומת תעסוקה" : "תיקון רשומת תעסוקה"}</h3>
           <label>שם מעסיק <input required value={employmentEdit.employer_name} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, employer_name: event.target.value }))} /></label>
-          <label>תאריך תחילה <input type="date" required value={employmentEdit.work_start_date} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, work_start_date: event.target.value }))} /></label>
+          <label>תאריך תחילה <HebrewDateInput required value={employmentEdit.work_start_date} onChange={value => setEmploymentEdit(prev => prev && ({ ...prev, work_start_date: value }))} /></label>
           <label>מועסק כיום <input type="checkbox" checked={employmentEdit.is_current} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, is_current: event.target.checked, work_end_date: event.target.checked ? null : prev.work_end_date }))} /></label>
           {!employmentEdit.is_current && <fieldset>
             <legend>התחשבנות פיצויים בסיום העסקה</legend>

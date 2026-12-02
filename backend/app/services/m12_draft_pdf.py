@@ -26,7 +26,8 @@ _LABELS = {
     "verified": "אומת", "unverified": "טרם אומת", "partially verified": "אומת חלקית",
     "collected - not yet reviewed": "נאסף וטרם נבדק", "missing": "חסר",
     "open": "פתוח", "resolved": "נפתר", "needs_revalidation": "נדרשת בדיקה מחדש",
-    "draft": "טיוטה", "pension": "קצבה", "capital_asset": "הון",
+    "draft": "טיוטה", "pension": "קצבה", "capital_asset": "הקצאה לנכס הוני",
+    "capitalization_planned": "היוון מתוכנן (ללא חישוב תקבול)",
     "פיצויים_מעסיק_נוכחי": "פיצויים מעסיק נוכחי",
     "פיצויים_לאחר_התחשבנות": "פיצויים לאחר התחשבנות",
     "פיצויים_שלא_עברו_התחשבנות": "פיצויים שלא עברו התחשבנות",
@@ -132,6 +133,7 @@ def render_pdf(doc: dict) -> bytes:
     for scenario in doc["scenarios"]:
         story.append(_p(scenario["name"]+(" (מועדפת)" if scenario["preferred"] else "")
                         +(" - מחייבת אימות" if scenario["status"]=="needs_revalidation" else "")))
+        story.append(_p("מועד פרישה בחלופה: " + (_date(scenario.get("retirement_date")) if scenario.get("retirement_date") else "טרם נקבע")))
         table(["רכיב","החלטה","סכום שהוזן ₪","מועד","מצב"],
               [[_he(d["component"]),_he(d["action"]),
                 _money(d["declared_amount"]),_date(d["effective_date"]),

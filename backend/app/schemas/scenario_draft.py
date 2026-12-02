@@ -22,7 +22,7 @@ class DraftDecisionWrite(BaseModel):
     source_component_id: str = Field(min_length=1, max_length=64)
     component_code: str
     amount: Decimal = Field(gt=0, max_digits=20, decimal_places=2)
-    action: Literal["pension", "capital_asset"]
+    action: Literal["pension", "capital_asset", "capitalization_planned"]
     effective_date: date
     @field_validator("component_code")
     @classmethod
@@ -38,6 +38,11 @@ class DraftReplace(DraftWrite):
 class DraftRename(DraftWrite):
     """Metadata-only rename; it must not rebind decision source evidence."""
     expected_version: int = Field(ge=1)
+
+class DraftRetirementDate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(ge=1)
+    retirement_date: date | None
 
 class DraftVersion(BaseModel):
     model_config = ConfigDict(extra="forbid")

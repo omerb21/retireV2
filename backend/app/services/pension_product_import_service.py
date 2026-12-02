@@ -289,7 +289,19 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
             root = ET.fromstring(raw)
         except ET.ParseError as error:
             raise PensionProductError("INVALID_IDENTITY_XML", "מבנה XML אינו תקין", 422) from error
-        people = root.findall("./YeshutLakoach")
+        # Accepted synthetic clearinghouse fixtures may wrap the customer
+        # entity in a header container. Search that one explicit entity, but
+        # never borrow identity fields from any product or account subtree.
+        parents = {child: parent for parent in root.iter() for child in parent}
+        def outside_product(node):
+            current = node
+            while current in parents:
+                current = parents[current]
+                if current.tag in ACCOUNT_TAGS or current.tag == "Mutzar":
+                    return False
+            return True
+        people = [node for node in root.iter("YeshutLakoach")
+                  if outside_product(node)]
         if len(people) != 1:
             raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
                                       "לא נמצאה ישות לקוח יחידה ומזוהה בקובץ. יש לפתוח תיק ידנית.", 422)

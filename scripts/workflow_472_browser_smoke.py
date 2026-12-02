@@ -141,7 +141,7 @@ def main() -> None:
             page.get_by_label("סכום להמרה").fill("20.00")
             page.get_by_label("תאריך ביצוע מתוכנן").fill("21/01/2027")
             page.get_by_role("button", name="שמור המרה בחלופה").click()
-            expect(page.get_by_text("היוון מתוכנן", exact=False).first).to_be_visible()
+            expect(page.locator(".scenario-conversion__saved strong").filter(has_text="היוון מתוכנן").first).to_be_visible()
 
 
             scenarios = page.request.get(BASE + f"/api/clients/{client_id}/scenario-drafts")

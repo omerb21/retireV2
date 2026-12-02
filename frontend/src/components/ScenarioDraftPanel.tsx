@@ -13,7 +13,7 @@ import { ScenarioOverviewComparison } from "./ScenarioOverviewComparison";
 import { M11PreferredScenarioPanel } from "./M11PreferredScenarioPanel";
 import { readStage6GrossResultsCapability } from "../api/scenarioStage6Api";
 import {
-  archiveScenarioDraft, createScenarioDraft, duplicateScenarioDraft, listScenarioDrafts,
+  archiveScenarioDraft, createScenarioDraft, duplicateScenarioDraft, listScenarioDrafts, setScenarioRetirementDate,
   renameScenarioDraft, replaceScenarioDraft, readCalculationAdmission,
   type CalculationAdmissionEvidence, type DraftDecisionInput, type ScenarioDraft,
 } from "../api/scenarioDraftsApi";
@@ -487,6 +487,7 @@ export function ScenarioDraftPanel({
           <label>סכום מתוכנן (₪) <input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)}/></label>
           <label>יעד <select value={action} onChange={event => setAction(event.target.value as DraftDecisionInput["action"])}>
             <option value="pension">קצבה — טיוטה</option>
+            <option value="capitalization_planned">היוון מתוכנן</option>
             <option value="capital_asset">הון — טיוטה</option>
           </select></label>
           <label>תאריך תכנון <HebrewDateInput value={effectiveDate} onChange={setEffectiveDate}/></label>
@@ -528,7 +529,7 @@ export function ScenarioDraftPanel({
       <summary>החלטות שמורות וכלי בדיקה מקצועית ({active.decisions.length})</summary>
       <ul className="scenario-conversion__saved">{active.decisions.map((decision, index) => <li key={decision.decision_id}>
         <strong>{sources.find(item => item.componentId === decision.source_component_id)?.label ?? decision.component_code}</strong>
-        {" "} - {decision.amount} ₪ {decision.action === "pension" ? "לקצבה" : "לנכס הוני (לא משיכה או היוון)"}
+        {" "} - {decision.amount} ₪ {decision.action === "pension" ? "לקצבה" : decision.action === "capitalization_planned" ? "היוון מתוכנן (ללא חישוב תקבול)" : "לנכס הוני (לא משיכה או היוון)"}
         {" "} - ביצוע מתוכנן: {formatIsoDate(decision.effective_date)}
         <details><summary>בדיקות מקור והרשאות</summary><SavedDecisionEvidence key={`${clientId}:${active.scenario_id}:${active.version}:${decision.decision_id}`}
           clientId={clientId} scenarioId={active.scenario_id} scenarioVersion={active.version} decision={decision}/></details>

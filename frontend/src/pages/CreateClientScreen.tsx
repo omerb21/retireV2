@@ -1,7 +1,7 @@
 import { FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { ApiTransportError, createClient } from "../api/clientsApi";
+import { ApiTransportError, createClient, importClientFromClearinghouse } from "../api/clientsApi";
 
 interface FormState {
   fullName: string;
@@ -31,6 +31,25 @@ export function CreateClientScreen() {
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
   const [submitErrorMessage, setSubmitErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+
+  async function handleImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isSubmitting || !files.length) return;
+    setIsSubmitting(true);
+    setImportMessage(null);
+    try {
+      const result = await importClientFromClearinghouse(files);
+      navigate(`/clients/${result.client.client_id}/workspace?step=portfolio`, {
+        state: { clientName: result.client.full_name },
+      });
+    } catch (error) {
+      setImportMessage(getSubmitErrorMessage(error));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -71,7 +90,21 @@ export function CreateClientScreen() {
 
   return (
     <section>
-      <h2>יצירת לקוח</h2>
+      <h2>פתיחת תיק לקוח</h2>
+      <details open>
+        <summary>פתיחת תיק מקובץ מסלקה</summary>
+        <p>הקבצים ייבדקו לפני יצירת תיק. אם הזהות אינה חד-משמעית, לא ייווצר תיק ולא תיקלט יתרה.</p>
+        <form onSubmit={handleImport}>
+          <label>קובצי מסלקה (XML)
+            <input type="file" accept=".xml,.dat" multiple required disabled={isSubmitting}
+              onChange={event => setFiles(Array.from(event.target.files ?? []))}/>
+          </label>
+          <p>{files.length ? `נבחרו ${files.length} קבצים` : "לא נבחרו קבצים"}</p>
+          <button type="submit" disabled={isSubmitting || !files.length}>{isSubmitting ? "בודק וקולט..." : "פתח תיק וקלוט את המוצרים"}</button>
+        </form>
+        {importMessage && <p role="alert">{importMessage}</p>}
+      </details>
+      <h3>פתיחה ידנית</h3>
       <p>
         <Link to="/clients">ביטול וחזרה לרשימה</Link>
       </p>

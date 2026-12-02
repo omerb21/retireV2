@@ -94,7 +94,7 @@ export function buildPlanDecisions(
   if (!rawDate || Number.isNaN(rawDate.getTime()) || rawDate.toISOString().slice(0, 10) !== effectiveDate) {
     throw Error("יש לבחור תאריך המרה תקין.");
   }
-  if (action !== "pension" && action !== "capital_asset") throw Error("יעד ההמרה אינו תקין.");
+  if (action !== "pension" && action !== "capital_asset" && action !== "capitalization_planned") throw Error("יעד ההמרה אינו תקין.");
   if (!selectedKeys.length || new Set(selectedKeys).size !== selectedKeys.length) {
     throw Error("יש לבחור יתרה אחת או יותר.");
   }

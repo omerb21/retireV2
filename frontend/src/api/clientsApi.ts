@@ -503,6 +503,28 @@ export function createClient(payload: ClientCreatePayload): Promise<ClientDetail
   });
 }
 
+export interface ClientClearinghouseIntakeResult {
+  client: ClientDetailItem;
+  created: boolean;
+  import: {
+    file_count: number;
+    product_count: number;
+    diagnostics: Array<{ filename: string; checksum: string; source_identity: string; diagnostics: unknown[] }>;
+  };
+}
+
+/** Atomic case + existing product-import endpoint. No client is created before source validation. */
+export async function importClientFromClearinghouse(files: File[]): Promise<ClientClearinghouseIntakeResult> {
+  const body = new FormData();
+  files.forEach(file => body.append("files", file));
+  const response = await apiFetch(buildApiUrl("/clients/intake-import"), { method: "POST", body });
+  const result = await parseResponseBody(response);
+  if (!response.ok) {
+    throw new ApiTransportError({ status: response.status, statusText: response.statusText, body: result });
+  }
+  return result as ClientClearinghouseIntakeResult;
+}
+
 export function getClientProfile(clientId: number): Promise<ClientProfileResponse> {
   return requestJson<ClientProfileResponse>(`/clients/${clientId}/profile`, {
     method: "GET"

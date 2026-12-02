@@ -27,7 +27,7 @@ function AppFrame() {
         <NavLink to="/clients">החלפת לקוח</NavLink>
       </header>
       <nav className="professional-workspace__steps" aria-label="שלבי תיק הלקוח">
-        <NavLink to={workspace + "?step=client"}>1. לקוח ותיק</NavLink>
+        <NavLink to={workspace + "?step=client"}>1. תיק לקוח</NavLink>
         <NavLink to={workspace + "?step=portfolio"}>2. תיק פנסיוני</NavLink>
         <NavLink to={workspace + "?step=supplement"}>3. נתונים משלימים</NavLink>
         <NavLink to={workspace + "?step=scenario"}>4. תכנון תרחישים</NavLink>

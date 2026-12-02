@@ -61,6 +61,21 @@ describe("ScenarioOverviewComparison", () => {
     expect(screen.queryByText("0 ₪")).not.toBeInTheDocument();
   });
 
+  it("shows pension only when the saved scenario date equals its canonical calculation date", async () => {
+    api.read.mockImplementation((_client: number, id: string) =>
+      Promise.resolve(admission(id, id === "a" ? 1 : 2)));
+    const dated = [
+      { ...scenarios[0], retirement_date: "2030-01-15", retirement_age: 70 },
+      { ...scenarios[1], retirement_date: "2029-01-15", retirement_age: 69 },
+    ];
+    render(<ScenarioOverviewComparison clientId={7} scenarios={dated} retirementAge={67} />);
+    await waitFor(() => expect(screen.queryByText("טוען...")).not.toBeInTheDocument());
+    expect(screen.getAllByText("350.00 ₪ (אומדן)")).toHaveLength(1);
+    expect(screen.getAllByText("ממתין לתוצאה מותאמת למועד החלופה").length).toBeGreaterThan(1);
+    expect(screen.getByText(/70 \(מועד: 15\/01\/2030\)/)).toBeInTheDocument();
+    expect(screen.getByText(/69 \(מועד: 15\/01\/2029\)/)).toBeInTheDocument();
+  });
+
   it("does not accept a gross result from the wrong scenario version", async () => {
     api.read.mockImplementation((_client: number, id: string) => Promise.resolve(admission(id, 1)));
     render(<ScenarioOverviewComparison clientId={7} scenarios={scenarios} retirementAge={null} />);

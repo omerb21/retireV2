@@ -17,7 +17,7 @@ const amount = (value: string | null | undefined) => {
 const date = (value: string | null | undefined) => {
   if (!value) return missing;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return match ? `${match[3]}.${match[2]}.${match[1]}` : value;
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : value;
 };
 const action = (value: string) => value === "pension" ? "קצבה" : value === "capital_asset" ? "הון" : heLabel(value);
 
@@ -52,7 +52,7 @@ export function M12DraftReportPanel({ clientId }: Props) {
     }
   }
   const current = loadedFor === clientId ? draft : null;
-  return <section aria-label="M12 טיוטת תכנון פרישה" className="m12-draft-control">
+  return <section aria-label="טיוטת תוכנית פרישה" className="m12-draft-control">
     <button type="button" onClick={() => void open()} disabled={loading}>
       {loading ? "טוען טיוטה..." : "הפק טיוטת תכנון פרישה"}
     </button>

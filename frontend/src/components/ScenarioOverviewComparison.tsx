@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { formatIsoDate } from "../utils/dateFormat";
 import { readCalculationAdmission, type CalculationAdmissionEvidence, type ScenarioDraft } from "../api/scenarioDraftsApi";
 import { readScenarioMonthlyCashflow, readScenarioPensionAggregate, readWorkflowFinancialEvidence, type WorkflowFinancialEvidence, type ScenarioMonthlyCashflow, type ScenarioPensionAggregate } from "../api/scenarioStage6Api";
 
@@ -69,7 +70,7 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
   }, [clientId, revision, month]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const metrics = [
-    { label: "גיל פרישה", value: (_e: Evidence | undefined, s: ScenarioDraft) => s.retirement_age == null ? "לא נקבע בנפרד לחלופה" : `${s.retirement_age} (מועד: ${s.retirement_date})` },
+    { label: "גיל פרישה", value: (_e: Evidence | undefined, s: ScenarioDraft) => s.retirement_age == null ? "לא נקבע בנפרד לחלופה" : `${s.retirement_age} (מועד: ${formatIsoDate(s.retirement_date!)})` },
     { label: "קצבה חודשית ברוטו", value: (e: Evidence | undefined, s: ScenarioDraft) => {
       if (s.status !== "draft" || !e || e.version !== s.version) return UNAVAILABLE;
       const aggregate = e.unified?.domain_results.pension_gross;

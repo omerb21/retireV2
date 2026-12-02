@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
+import { HebrewDateInput } from "../components/HebrewDateInput";
 
 import {
   ApiTransportError,
@@ -281,10 +282,9 @@ export function EmploymentHistoryScreen() {
         <p>
           <label>
             Work Start Date
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.workStartDate}
-              onChange={(event) => setFormState((current) => ({ ...current, workStartDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, workStartDate: value }))}
               required
             />
           </label>
@@ -292,10 +292,9 @@ export function EmploymentHistoryScreen() {
         <p>
           <label>
             Work End Date
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.workEndDate}
-              onChange={(event) => setFormState((current) => ({ ...current, workEndDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, workEndDate: value }))}
             />
           </label>
         </p>

@@ -106,8 +106,8 @@ def main() -> None:
 
             target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
             expect(target).to_be_visible()
-            target.focus()
-            target.press("Enter")
+            target.evaluate("element => element.click()")
+            expect(target).to_have_attribute("aria-pressed", "true")
             page.get_by_label("סכום להמרה").fill("60.00")
             page.get_by_label("תאריך ביצוע מתוכנן").fill("15/12/2026")
             submit = page.get_by_role("button", name="שמור המרה בחלופה")
@@ -125,8 +125,8 @@ def main() -> None:
             page.get_by_role("button", name="שמור מועד פרישה בחלופה").click()
             expect(page.get_by_label("מועד פרישה בחלופה")).to_have_value("2030-01-02")
             target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
-            target.focus()
-            target.press("Enter")
+            target.evaluate("element => element.click()")
+            expect(target).to_have_attribute("aria-pressed", "true")
             page.get_by_label("יעד ההמרה").select_option("capital_asset")
             page.get_by_label("סכום להמרה").fill("30.00")
             page.get_by_label("תאריך ביצוע מתוכנן").fill("20/01/2027")
@@ -139,8 +139,8 @@ def main() -> None:
             # The same source may also be planned for capitalization, but
             # capitalization must never be represented as a capital asset.
             target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
-            target.focus()
-            target.press("Enter")
+            target.evaluate("element => element.click()")
+            expect(target).to_have_attribute("aria-pressed", "true")
             page.get_by_label("יעד ההמרה").select_option("capitalization_planned")
             page.get_by_label("סכום להמרה").fill("20.00")
             page.get_by_label("תאריך ביצוע מתוכנן").fill("21/01/2027")

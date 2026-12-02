@@ -1,12 +1,19 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScenarioDraft } from "../api/scenarioDraftsApi";
 import { ScenarioOverviewComparison } from "./ScenarioOverviewComparison";
 
-const api = vi.hoisted(() => ({ read: vi.fn() }));
+const api = vi.hoisted(() => ({ read: vi.fn(), aggregate: vi.fn(), monthly: vi.fn(), unified: vi.fn() }));
 vi.mock("../api/scenarioDraftsApi", async importOriginal => ({
   ...(await importOriginal<typeof import("../api/scenarioDraftsApi")>()),
   readCalculationAdmission: api.read,
+}));
+
+vi.mock("../api/scenarioStage6Api", async importOriginal => ({
+  ...(await importOriginal<typeof import("../api/scenarioStage6Api")>()),
+  readScenarioPensionAggregate: api.aggregate,
+  readScenarioMonthlyCashflow: api.monthly,
+  readWorkflowFinancialEvidence: api.unified,
 }));
 
 const scenarios: ScenarioDraft[] = [
@@ -36,7 +43,12 @@ function admission(scenarioId: string, scenarioVersion: number) {
 }
 
 describe("ScenarioOverviewComparison", () => {
-  beforeEach(() => api.read.mockReset());
+  beforeEach(() => {
+    api.read.mockReset(); api.aggregate.mockReset(); api.monthly.mockReset(); api.unified.mockReset();
+    api.aggregate.mockRejectedValue(new Error("unavailable"));
+    api.monthly.mockRejectedValue(new Error("unavailable"));
+    api.unified.mockRejectedValue(new Error("unavailable"));
+  });
 
   it("renders all nine metrics and only gross pension from canonical admitted evidence", async () => {
     api.read.mockImplementation((_client: number, id: string) => Promise.resolve(admission(id, id === "a" ? 1 : 2)));
@@ -54,8 +66,60 @@ describe("ScenarioOverviewComparison", () => {
     render(<ScenarioOverviewComparison clientId={7} scenarios={scenarios} retirementAge={null} />);
     await waitFor(() => expect(screen.queryByText("טוען...")).not.toBeInTheDocument());
     expect(screen.getAllByText("350.00 ₪ (אומדן)")).toHaveLength(1);
-    expect(screen.getAllByText("לא נקבע")).toHaveLength(2);
+    expect(screen.getAllByText("לא נקבע בנפרד לחלופה")).toHaveLength(2);
     expect(api.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows canonical monthly income and planned receipts for the selected month only", async () => {
+    api.read.mockRejectedValue(new Error("unavailable"));
+    const period = "2031-04";
+    const unified = (scenarioId: string, version: number) => ({
+      schema_version: "UNIFIED_RETIREMENT_SCENARIO_ENGINE_BINDINGS_V1",
+      identity: { client_id: 7, scenario_id: scenarioId, scenario_version: version, scenario_status: "draft" },
+      manifest_fingerprint: H, result_fingerprint: H, execution_allowed: false,
+      domain_results: {
+        pension_gross: { state: "BLOCKED", result: null, result_fingerprint: null },
+        monthly_cashflow: { state: "NONBINDING_GROSS", result_fingerprint: H,
+          result: { cashflow_state: "COMPLETE", monthly_rows: [{
+            month: period, cashflow_state: "COMPLETE", known_income_subtotal_ils: "1000.00",
+            gross_income_total_ils: "1500.00",
+          }] } },
+        capital: { state: "BLOCKED", result: null, result_fingerprint: null },
+      },
+      hypothetical_withdrawal_simulation: {
+        client_id: 7, scenario_id: scenarioId, scenario_version: version,
+        manifest_fingerprint: H, execution_allowed: false,
+        dated_planning_receipts: [{
+          month: period, decision_id: "d", event_date: "2031-04-15", planned_receipt_ils: "30.00",
+          receipt_kind: "PLANNED_NOT_PAID_OR_AUTHORIZED",
+        }],
+        capital_at_source_reference: [],
+      },
+    });
+    api.unified.mockImplementation((_client: number, id: string, version: number) =>
+      Promise.resolve(unified(id, version)));
+    render(<ScenarioOverviewComparison clientId={7} scenarios={scenarios} retirementAge={67}/>);
+    fireEvent.change(screen.getByLabelText("חודש להשוואת הכנסות ברוטו"), {
+      target: { value: period },
+    });
+    await waitFor(() => expect(screen.getAllByText("1000.00 ₪")).toHaveLength(2));
+    expect(screen.getAllByText("1500.00 ₪")).toHaveLength(2);
+    expect(screen.getAllByText("30.00 ₪ (תכנון בלבד, לא שולם)")).toHaveLength(2);
+    expect(api.unified).toHaveBeenCalledWith(7, "a", 1, period);
+    expect(api.unified).toHaveBeenCalledWith(7, "b", 2, period);
+    expect(screen.queryByText("0 ₪")).not.toBeInTheDocument();
+  });
+
+  it("rejects a bound result with an unrelated scenario identity", async () => {
+    api.read.mockRejectedValue(new Error("unavailable"));
+    api.unified.mockResolvedValue({
+      identity: {client_id: 7, scenario_id: "another-scenario", scenario_version: 1, scenario_status: "draft"},
+      result_fingerprint: H, manifest_fingerprint: H, execution_allowed: false,
+    });
+    render(<ScenarioOverviewComparison clientId={7} scenarios={scenarios} retirementAge={67}/>);
+    await waitFor(() => expect(screen.queryByText("טוען...")).not.toBeInTheDocument());
+    expect(screen.queryByText(/30.00 ₪/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("טרם ניתן לחישוב").length).toBeGreaterThan(2);
   });
 
   it("fails closed when the result endpoint is unavailable", async () => {

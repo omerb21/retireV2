@@ -153,7 +153,7 @@ def main() -> None:
             expect(page.get_by_role("heading", name="תוצאות והשוואה")).to_be_visible()
             expect(page.get_by_role("heading", name="השוואה מרכזית של חלופות")).to_be_visible()
             capture(page, "07-scenario-comparison.png")
-            page.get_by_label("חלופה מועדפת").select_option(first["scenario_id"])
+            page.get_by_role("combobox", name="חלופה מועדפת").select_option(first["scenario_id"])
             page.get_by_label("נימוק מקצועי (לא חובה)").fill(
                 "חלופת בדיקה סינתטית עם הקצאה לקצבה, ללא מס או נטו."
             )

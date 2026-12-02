@@ -157,3 +157,21 @@ def test_retirement_date_changes_manifest_fingerprint_without_rewriting_legacy(e
         assert current["retirement_date"] == "2027-01-02"
         assert current["manifest_fingerprint"] != legacy["manifest_fingerprint"]
         assert validate_inert_manifest(current) == current
+
+
+def test_timed_severance_event_never_becomes_unapproved_cashflow():
+    from app.services.scenario_unified_engine_binding_service import _planned_cashflow_events
+    events = _planned_cashflow_events(
+        {"decisions": []},
+        {"severance": {"planning": {"choices": [{
+            "choice": "PLANNED_WITHDRAWAL", "source_id": "synthetic-severance",
+            "source_fingerprint": "a" * 64,
+            "planned_date": "2027-02-04",
+            "hypothetical_planned_withdrawal_ils": "70.00",
+        }]}}},
+    )
+    assert len(events) == 1
+    assert events[0]["event_date"] == "2027-02-04"
+    assert events[0]["state"] == "PLANNED_NOT_ADMITTED"
+    assert events[0]["cashflow_contribution_ils"] is None
+    assert events[0]["actual_payment_ils"] is None

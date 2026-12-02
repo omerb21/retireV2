@@ -753,13 +753,13 @@ export function RetirementWorkspaceScreen() {
         {linkError && <p role="alert">{linkError}</p>}
         {supplement?.clientId === clientId && !supplementError && <>
           <nav aria-label="סינון נתונים משלימים" className="professional-workspace__supplement-filter">
-            <button type="button" aria-pressed={supplementCategory === null} onClick={() => chooseSupplementCategory(null)}>סגור קטגוריות</button>
+            <button type="button" aria-pressed={supplementCategory === null} onClick={() => chooseSupplementCategory(null)}>כל הנתונים</button>
             {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
               <button key={label} type="button" aria-pressed={supplementCategory === index} onClick={() => chooseSupplementCategory(index)}>{label} ({supplement.groups[index].length})</button>)}
           </nav>
           <div className="professional-workspace__identity">
           {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
-            (supplementCategory === index) && <section key={label} className={supplement.groups[index].length ? "has-records" : "is-empty"}>
+            (supplementCategory === null || supplementCategory === index) && <section key={label} className={supplement.groups[index].length ? "has-records" : "is-empty"}>
               <h2>{label} ({supplement.groups[index].length})</h2>
               {index === 0 && <p>אפשר להוסיף או לתקן רשומת תעסוקה כאן. מחיקה במסך המלא.
                 <button type="button" disabled={employmentSaving || grantSaving} onClick={() => {

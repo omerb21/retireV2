@@ -52,6 +52,15 @@ export function M12DraftReportPanel({ clientId }: Props) {
     }
   }
   const current = loadedFor === clientId ? draft : null;
+  const financial = current?.unified_financial_results;
+  const pensionDomain = financial?.domains?.pension_gross;
+  const pensionResult = pensionDomain?.result && typeof pensionDomain.result === "object"
+    ? pensionDomain.result as Record<string, unknown> : null;
+  const pensionGross = pensionDomain?.state === "NONBINDING_GROSS"
+    && typeof pensionResult?.monthly_pension_gross_total_ils === "string"
+    && /^\\d+(?:\\.\\d+)?$/.test(pensionResult.monthly_pension_gross_total_ils)
+    ? pensionResult.monthly_pension_gross_total_ils : null;
+  const receipts = financial?.hypothetical_withdrawal_simulation?.dated_planning_receipts ?? [];
   return <section aria-label="טיוטת תוכנית פרישה" className="m12-draft-control">
     <button type="button" onClick={() => void open()} disabled={loading}>
       {loading ? "טוען טיוטה..." : "הפק טיוטת תכנון פרישה"}
@@ -162,10 +171,22 @@ export function M12DraftReportPanel({ clientId }: Props) {
           {current.missing_information.length ? <ul>{current.missing_information.map((a,i)=>
             <li key={i}>{a.label} ({heLabel(a.status)})</li>)}</ul> : <p>לא תועד מידע חסר ברשומות הרלוונטיות.</p>}
         </section>
+        {financial && <section>
+          <h2>תוצאות תכנון מאומתות לחלופה המועדפת</h2>
+          <p>הנתונים חושבו מהמקורות ומהחלטות החלופה בגרסה {financial.scenario_version}.
+            זו סימולציה תכנונית בלבד, לא אישור מוסדי או הוראת ביצוע.</p>
+          <p>קצבה חודשית ברוטו: {pensionGross === null ? "לא ניתן להציג תוצאה כשירה" : amount(pensionGross) + " (אומדן בלבד)"}</p>
+          {receipts.length > 0 && <table><thead><tr><th>חודש</th><th>תקבול הוני מתוכנן</th></tr></thead>
+            <tbody>{receipts.map((r, i) => <tr key={r.decision_id + ":" + i}>
+              <td>{r.month}</td><td>{amount(r.planned_receipt_ils)}</td>
+            </tr>)}</tbody></table>}
+          <p>מס אישי, הכנסה נטו ו-NPV לא חושבו. העדר תוצאה אינו אפס.</p>
+        </section>}
         <section><h2>מגבלות ואזהרות</h2>
           {current.warnings.map((a,i)=><p key={i} className="m12-warning">{a}</p>)}
-          <p>תוצאות M09, M10 ו-Stage 6 אינן משויכות באופן מאומת לבחירת M11.
-            אין במסמך תחזית קצבה, מס, פטור או תזרים שנוצרה לצורך הפקתו.</p>
+          {financial
+            ? <p>הנספח הפיננסי משויך לחלופה המועדפת ולאותה גרסה. תוצאות שאינן כשירות אינן מוצגות כסכומים.</p>
+            : <p>לא קיימת כרגע ראיית חישוב מאוחדת ועדכנית לחלופה המועדפת. מוצגים נתוני המקור וההחלטות בלבד.</p>}
         </section>
         <footer><p>טיוטה למטרות בחינה מקצועית. אין להסתמך עליה כאישור לתוצאות חסומות או בלתי מאומתות.</p></footer>
       </article>

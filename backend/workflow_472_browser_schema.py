@@ -19,6 +19,7 @@ required = (
     "employment_records", "grants", "actual_capitalizations",
     "capital_asset", "recurring_income", "recurring_expense",
     "retirement_timing_work_intention", "planner_assumption", "missing_data_items",
+    "planning_input_decisions", "pension_income_resolutions",
     "scenario_drafts", "scenario_draft_decisions", "scenario_draft_revisions",
     "m11_preferred_scenario_revisions", "retirement_planning_documents",
     "clearinghouse_snapshots",

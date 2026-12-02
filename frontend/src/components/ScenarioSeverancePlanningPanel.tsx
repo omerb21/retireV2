@@ -28,6 +28,7 @@ interface Props {
   products: PensionProduct[];
   onSaved: (scenarioId: string) => Promise<void>;
   sourceComponentId?: string | null;
+  grantsOnly?: boolean;
 }
 const key = (kind: string, id: string) => kind + ":" + id;
 function validAmount(text: string): boolean {
@@ -53,7 +54,7 @@ function maxAllowed(text: string, capacity: string | null): boolean {
   return cents(text) <= cents(capacity);
 }
 
-export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, onSaved, sourceComponentId = null }: Props) {
+export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, onSaved, sourceComponentId = null, grantsOnly = false }: Props) {
   const [snapshot, setSnapshot] = useState<SeverancePlanningSnapshot | null>(null);
   const [choices, setChoices] = useState<SeveranceChoiceInput[]>([]);
   const [loading, setLoading] = useState(true);
@@ -106,7 +107,8 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
   const uniqueSources = sources.filter((source, index) =>
     sources.findIndex(candidate => candidate.source_kind === source.source_kind &&
       candidate.source_id === source.source_id) === index);
-  const visibleSources = sourceComponentId === null ? uniqueSources : uniqueSources.filter(source =>
+  const visibleSources = grantsOnly ? uniqueSources.filter(source => source.source_kind === "grant")
+    : sourceComponentId === null ? uniqueSources : uniqueSources.filter(source =>
     source.source_kind === "pension_component" && source.source_id === sourceComponentId);
   const savedMap = new Map<string, SavedSeveranceChoice>(
     (snapshot?.choices ?? []).map(item => [key(item.source_kind, item.source_id), item]),
@@ -213,7 +215,7 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
           </p>}
         </div>;
       })}
-      {unavailable.filter(item => sourceComponentId === null || item.source_id === sourceComponentId).map(item => <p key={key(item.source_kind, item.source_id)} role="alert">
+      {unavailable.filter(item => grantsOnly ? item.source_kind === "grant" : sourceComponentId === null || item.source_id === sourceComponentId).map(item => <p key={key(item.source_kind, item.source_id)} role="alert">
         מקור {item.source_id}: {BLOCKERS[item.state] ?? "המקור אינו זמין. הבחירה אינה מאושרת."}
         {" "}<button type="button" disabled={!editable}
           onClick={() => setChoices(current => current.filter(choice =>

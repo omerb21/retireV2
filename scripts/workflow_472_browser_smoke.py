@@ -125,7 +125,7 @@ def main() -> None:
             expect(submit).to_be_enabled()
             submit.focus()
             submit.press("Enter")
-            expect(page.get_by_text("הקצאה הונית מתוכננת", exact=False).first).to_be_visible()
+            expect(page.get_by_text("הקצאה לנכס הוני מתוכננת", exact=False).first).to_be_visible()
             capture(page, "06-scenario-b-capital-decision.png")
 
             scenarios = page.request.get(BASE + f"/api/clients/{client_id}/scenario-drafts")

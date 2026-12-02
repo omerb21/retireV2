@@ -12,6 +12,8 @@ import { PORTFOLIO_COMPONENT_COLUMNS } from "../components/portfolioComponentCol
 import { getClient, getEmploymentRecords, getGrants, getActualCapitalizations, getCapitalAssets, getRecurringIncomes, getRecurringExpenses, updateEmploymentRecord, createEmploymentRecord, createHistoricalEmploymentSettlement, type ExemptGrantStatus, updateGrant, createGrantForEmployment, linkGrantToEmployment, type GrantItem, type EmploymentRecordItem, type ClientDetailItem } from "../api/clientsApi";
 import { listPensionProducts, savePensionProduct, type PensionProduct } from "../api/pensionProductsApi";
 import { heLabel } from "../i18n/he";
+import { HebrewDateInput } from "../components/HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
 import "./RetirementWorkspaceScreen.css";
 
 const FIXED_CODES = PORTFOLIO_COMPONENT_COLUMNS;
@@ -24,7 +26,7 @@ type ReadState =
   | { state: "ready"; client: ClientDetailItem; products: PensionProduct[] };
 
 const STEPS: Array<{ key: Step; label: string }> = [
-  { key: "client", label: "לקוח ותיק" },
+  { key: "client", label: "תיק לקוח" },
   { key: "portfolio", label: "תיק פנסיוני" },
   { key: "supplement", label: "נתונים משלימים" },
   { key: "scenario", label: "תכנון תרחישים" },
@@ -619,7 +621,7 @@ export function RetirementWorkspaceScreen() {
         <p className="professional-workspace__sub">פרטים הדרושים להתמצאות בעבודה. מידע בקרה מפורט נשאר במסכים הייעודיים.</p>
         <dl className="professional-workspace__identity">
           <div><dt>שם</dt><dd>{client.full_name}</dd></div>
-          <div><dt>תאריך לידה</dt><dd>{client.birth_date ?? "לא נמסר"}</dd></div>
+          <div><dt>תאריך לידה</dt><dd>{formatIsoDate(client.birth_date) || "לא נמסר"}</dd></div>
           <div><dt>מספר מוצרים בתיק</dt><dd>{products.length}</dd></div>
         </dl>
         <div className="professional-workspace__actions">
@@ -726,18 +728,19 @@ export function RetirementWorkspaceScreen() {
       </section>}
       {step === "supplement" && <section>
         <h1>נתונים משלימים</h1>
+        <p>בחר קטגוריה להוספה או לעריכה. הוצאות שוטפות נפתחות רק לפי הצורך ואינן תנאי לתכנון שאינו מנתח הוצאות.</p>
         <p className="professional-workspace__sub">נתוני הלקוח מוצגים ממסד הנתונים. ניתן לערוך כאן מידע חסר, הנחות, תעסוקה, מענקים, היוונים, נכסי הון, הכנסות והוצאות. ממשקים מקצועיים ייעודיים נשארים זמינים.</p>
-        <div className="professional-workspace__identity" aria-label="מידע חסר והנחות מתכנן">
+        <details className="professional-workspace__advanced"><summary>מידע חסר והנחות תכנון כלליות</summary>
           <AdvisoryMissingInformationSection key={`missing:${clientId}`} clientId={clientId} />
           <PlannerAssumptionsSection key={`assumptions:${clientId}`} clientId={clientId} />
-        </div>
+        </details>
         <section aria-label="עורכי נתונים משלימים PKG-02">
-          <p role="note">PKG02-CONCURRENCY-001: שמירת היוונים בפועל, נכסי הון, הכנסות והוצאות שוטפות מוגנת בבקרת גרסה אטומית במסד הנתונים (CAS). במקרה של התנגשות השמירה נדחית ויש להשוות לנתונים המעודכנים. ההגנה חלה על פעולות אלו בלבד.</p>
-          {(supplementCategory === null || supplementCategory === 2) && <ActualCapitalizationsSection
+          <p role="note">שמירת נתונים מוגנת מפני דריסת שינויים. אם המידע השתנה מאז פתיחתו, תתבקש לרענן ולבדוק אותו לפני שמירה.</p>
+          {(supplementCategory === 2) && <ActualCapitalizationsSection
             key={`actual-capitalizations:${clientId}`} parsedClientId={clientId}
             onDirtyChange={dirty => onSupplementDirty("actual-capitalizations", dirty)}
             onSaved={notifySupplementSaved} />}
-          {(supplementCategory === null || supplementCategory === 3 || supplementCategory === 4 || supplementCategory === 5) &&
+          {(supplementCategory === 3 || supplementCategory === 4 || supplementCategory === 5) &&
           <RetirementPlanningFactsSection key={`facts:${clientId}:${supplementCategory ?? "all"}`}
             clientId={clientId} onFactSaved={notifySupplementSaved} onDirtyChange={onSupplementDirty}
             includeKeys={supplementCategory === 3 ? ["capital-assets"]
@@ -750,13 +753,13 @@ export function RetirementWorkspaceScreen() {
         {linkError && <p role="alert">{linkError}</p>}
         {supplement?.clientId === clientId && !supplementError && <>
           <nav aria-label="סינון נתונים משלימים" className="professional-workspace__supplement-filter">
-            <button type="button" aria-pressed={supplementCategory === null} onClick={() => chooseSupplementCategory(null)}>כל הנתונים</button>
+            <button type="button" aria-pressed={supplementCategory === null} onClick={() => chooseSupplementCategory(null)}>סגור קטגוריות</button>
             {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
               <button key={label} type="button" aria-pressed={supplementCategory === index} onClick={() => chooseSupplementCategory(index)}>{label} ({supplement.groups[index].length})</button>)}
           </nav>
           <div className="professional-workspace__identity">
           {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
-            (supplementCategory === null || supplementCategory === index) && <section key={label} className={supplement.groups[index].length ? "has-records" : "is-empty"}>
+            (supplementCategory === index) && <section key={label} className={supplement.groups[index].length ? "has-records" : "is-empty"}>
               <h2>{label} ({supplement.groups[index].length})</h2>
               {index === 0 && <p>אפשר להוסיף או לתקן רשומת תעסוקה כאן. מחיקה במסך המלא.
                 <button type="button" disabled={employmentSaving || grantSaving} onClick={() => {
@@ -839,12 +842,12 @@ export function RetirementWorkspaceScreen() {
             </label>}
             {(employmentCreating && historicalGrantStatus === "recorded") && <>
               <label>מספר תיק ניכויים <input required value={historicalGrantFile} onChange={event => setHistoricalGrantFile(event.target.value)} /></label>
-              <label>מועד קבלת מענק <input required type="date" value={historicalGrantDate} onChange={event => setHistoricalGrantDate(event.target.value)} /></label>
+              <label>מועד קבלת מענק <HebrewDateInput required value={historicalGrantDate} onChange={setHistoricalGrantDate} /></label>
               <label>מענק פיצויים פטור מדווח <input required inputMode="decimal" value={historicalGrantAmount} onChange={event => setHistoricalGrantAmount(event.target.value)} /></label>
             </>}
             <p>זהו רישום עובדתי בלבד. שדות רצפים, מענקים חייבים ואסמכתאות יתווספו לאחר אישור חוזה הנתונים המקצועי.</p>
           </fieldset>}
-          {!employmentEdit.is_current && <label>תאריך סיום <input type="date" value={employmentEdit.work_end_date ?? ""} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, work_end_date: event.target.value || null }))} /></label>}
+          {!employmentEdit.is_current && <label>תאריך סיום <HebrewDateInput value={employmentEdit.work_end_date ?? ""} onChange={value => setEmploymentEdit(prev => prev && ({ ...prev, work_end_date: value || null }))} /></label>}
           <label>הערות <textarea value={employmentEdit.notes ?? ""} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, notes: event.target.value || null }))} /></label>
           {employmentError && <p role="alert">{employmentError}</p>}
           <button type="submit" disabled={employmentSaving || !employmentEdit.employer_name.trim() || (!employmentEdit.is_current && !employmentEdit.work_end_date)}>{employmentCreating ? "שמור רשומת תעסוקה חדשה" : "שמור תיקון תעסוקה"}</button>
@@ -854,9 +857,9 @@ export function RetirementWorkspaceScreen() {
           <h3>{grantCreating ? "הוספת מענק לתקופת העסקה" : "תיקון מענק היסטורי"}</h3>
           <label>שם מעסיק <input required value={grantEdit.employer_name ?? ""} onChange={e => setGrantEdit(prev => prev && ({ ...prev, employer_name: e.target.value }))} /></label>
           <label>מספר תיק ניכויים <input required value={grantEdit.employer_withholding_file_number ?? ""} onChange={e => setGrantEdit(prev => prev && ({ ...prev, employer_withholding_file_number: e.target.value }))} /></label>
-          <label>תחילת העסקה <input type="date" required value={grantEdit.employment_start_date} onChange={e => setGrantEdit(prev => prev && ({ ...prev, employment_start_date: e.target.value }))} /></label>
-          <label>סיום העסקה <input type="date" required value={grantEdit.employment_end_date} onChange={e => setGrantEdit(prev => prev && ({ ...prev, employment_end_date: e.target.value }))} /></label>
-          <label>מועד קבלת מענק <input type="date" required value={grantEdit.grant_receipt_date} onChange={e => setGrantEdit(prev => prev && ({ ...prev, grant_receipt_date: e.target.value }))} /></label>
+          <label>תחילת העסקה <HebrewDateInput required value={grantEdit.employment_start_date} onChange={value => setGrantEdit(prev => prev && ({ ...prev, employment_start_date: value }))} /></label>
+          <label>סיום העסקה <HebrewDateInput required value={grantEdit.employment_end_date} onChange={value => setGrantEdit(prev => prev && ({ ...prev, employment_end_date: value }))} /></label>
+          <label>מועד קבלת מענק <HebrewDateInput required value={grantEdit.grant_receipt_date} onChange={value => setGrantEdit(prev => prev && ({ ...prev, grant_receipt_date: value }))} /></label>
           <label>סכום מענק פטור מדווח <input required inputMode="decimal" value={grantEdit.exempt_grant_amount ?? ""} onChange={e => setGrantEdit(prev => prev && ({ ...prev, exempt_grant_amount: e.target.value }))} /></label>
           {grantError && <p role="alert">{grantError}</p>}
           <button type="submit" disabled={grantSaving}>{grantCreating ? "שמור מענק חדש" : "שמור תיקון מענק"}</button>

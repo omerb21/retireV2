@@ -98,6 +98,9 @@ def main() -> None:
             page.get_by_label("שם חלופה חדשה").fill("חלופה א - קצבה")
             page.get_by_role("button", name="צור ושמור חלופה").click()
             expect(page.get_by_role("button", name=re.compile("חלופה א - קצבה"))).to_be_visible()
+            page.get_by_label("מועד פרישה בחלופה").fill("2027-01-02")
+            page.get_by_role("button", name="שמור מועד פרישה בחלופה").click()
+            expect(page.get_by_label("מועד פרישה בחלופה")).to_have_value("2027-01-02")
             capture(page, "04-scenario-source-matrix.png")
 
             target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
@@ -116,6 +119,9 @@ def main() -> None:
             page.get_by_label("שם חלופה חדשה").fill("חלופה ב - הון")
             page.get_by_role("button", name="צור ושמור חלופה").click()
             expect(page.get_by_role("button", name=re.compile("חלופה ב - הון"))).to_be_visible()
+            page.get_by_label("מועד פרישה בחלופה").fill("2030-01-02")
+            page.get_by_role("button", name="שמור מועד פרישה בחלופה").click()
+            expect(page.get_by_label("מועד פרישה בחלופה")).to_have_value("2030-01-02")
             target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
             target.click()
             page.get_by_label("יעד ההמרה").select_option("capital_asset")
@@ -132,6 +138,10 @@ def main() -> None:
             assert scenarios.ok, scenarios.text()
             saved = scenarios.json()
             assert len(saved) == 2, saved
+            assert {item["name"]: item["retirement_date"] for item in saved} == {
+                "חלופה א - קצבה": "2027-01-02",
+                "חלופה ב - הון": "2030-01-02",
+            }, saved
             assert sorted((s["name"], len(s["decisions"])) for s in saved) == [
                 ("חלופה א - קצבה", 1), ("חלופה ב - הון", 1),
             ], saved

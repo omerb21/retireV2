@@ -35,6 +35,7 @@ export function ScenarioConversionMatrix({
   const rows = useMemo(() => buildPlanRows(products, scenario.decisions), [products, scenario.decisions]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [severanceSource, setSeveranceSource] = useState<string | null>(null);
+  const [showHistoricalGrants, setShowHistoricalGrants] = useState(false);
   const [scope, setScope] = useState("רכיב בודד");
   const [target, setTarget] = useState<DraftDecisionInput["action"] | "split">("pension");
   const [when, setWhen] = useState("");
@@ -234,12 +235,16 @@ export function ScenarioConversionMatrix({
         clientId={clientId} scenario={scenario} products={products}
         sourceComponentId={severanceSource} onSaved={onSeveranceSaved} />
     </section>}
-    {clientId !== undefined && onSeveranceSaved && <details className="professional-workspace__advanced">
-      <summary>מענקים היסטוריים שאינם רכיב מוצר</summary>
-      <ScenarioSeverancePlanningPanel key={`grants:${clientId}:${scenario.scenario_id}`}
+    {clientId !== undefined && onSeveranceSaved && <section>
+      <button type="button" aria-expanded={showHistoricalGrants}
+        onClick={() => setShowHistoricalGrants(open => !open)}>
+        מענקים היסטוריים שאינם רכיב מוצר
+      </button>
+      {showHistoricalGrants && <ScenarioSeverancePlanningPanel
+        key={`grants:${clientId}:${scenario.scenario_id}`}
         clientId={clientId} scenario={scenario} products={products}
-        grantsOnly onSaved={onSeveranceSaved} />
-    </details>}
+        grantsOnly onSaved={onSeveranceSaved} />}
+    </section>}
     <form className="scenario-conversion__plan" onSubmit={event => void save(event)}>
       <div>
         <strong>{chosen.length ? `${scope} - ${chosen.length} רכיבים` : "בחר מה להמיר בטבלה"}</strong>

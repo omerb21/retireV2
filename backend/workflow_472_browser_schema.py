@@ -28,7 +28,7 @@ required = (
     "retirement_monthly_income_target_elections",
     "retirement_target_date_income_source_basis_decisions",
     "canonical_pension_temporal_decisions", "canonical_manual_pension_sources",
-    "official_parameter_sets", "capital_projection_basis_decisions",
+    "official_parameter_sets", "capital_projection_basis_decisions", "fixation_runs",
     "m07_evidence_revisions", "m07_fact_evidence",
     "m07_planner_assertions", "m07_assessment_findings",
     "m11_preferred_scenario_revisions", "retirement_planning_documents",

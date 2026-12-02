@@ -6,7 +6,7 @@ import { HebrewDateInput } from "./HebrewDateInput";
 import { formatIsoDate } from "../utils/dateFormat";
 import { ScenarioConversionMatrix } from "./ScenarioConversionMatrix";
 import { previewDraftDecision, type CheckedPermissionComponent } from "../api/scenarioDraftPermissionApi";
-import { ScenarioSeverancePlanningPanel } from "./ScenarioSeverancePlanningPanel";
+
 import { ScenarioFixationProfessionalReviewPanel } from "./ScenarioFixationProfessionalReviewPanel";
 import { ScenarioMonthlyComparisonPanel } from "./ScenarioMonthlyComparisonPanel";
 import { ScenarioOverviewComparison } from "./ScenarioOverviewComparison";
@@ -471,6 +471,7 @@ export function ScenarioDraftPanel({
       </details>
       {view === "planning" && <ScenarioConversionMatrix
         key={`${clientId}:${active.scenario_id}`}
+        clientId={clientId} onSeveranceSaved={async id => { await reload(id); }}
         products={products} scenario={active} disabled={active.status !== "draft"}
         busy={busy} initialSource={initialSource}
         onApply={saveConversionBatch} onDirtyChange={setConversionDirty}
@@ -483,10 +484,6 @@ export function ScenarioDraftPanel({
           const index = active.decisions.findIndex(d => d.decision_id === id);
           if (index >= 0) void remove(index);
         }} />}
-      {view === "planning" && <ScenarioSeverancePlanningPanel
-        key={`severance:${clientId}:${active.scenario_id}`}
-        clientId={clientId} scenario={active} products={products}
-        onSaved={async id => { await reload(id); }} />}
       {view === "planning" && editingDecisionId !== null && <div>
         {<form onSubmit={addDecision} aria-label="עריכת המרה מתוכננת">
           <h4>עריכת המרה</h4>

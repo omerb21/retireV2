@@ -16,6 +16,8 @@ interface Props {
   initialSource?: { productId: string; componentCode: string } | null;
   onApply: (decisions: DraftDecisionInput[]) => Promise<boolean>;
   onDirtyChange?: (dirty: boolean) => void;
+  onEditDecision?: (decision: ScenarioDraft["decisions"][number]) => void;
+  onRemoveDecision?: (decisionId: string) => void;
 }
 const display = (value: string | null | undefined) =>
   value == null ? "לא דווח" : (planCents(value) === null ? "נתון לא תקין" : planMoney(planCents(value)!));
@@ -23,6 +25,7 @@ const display = (value: string | null | undefined) =>
 /** Portfolio-shaped planning only; conversion always remains in the scenario draft. */
 export function ScenarioConversionMatrix({
   products, scenario, disabled, busy, initialSource, onApply, onDirtyChange,
+  onEditDecision, onRemoveDecision,
 }: Props) {
   const rows = useMemo(() => buildPlanRows(products, scenario.decisions), [products, scenario.decisions]);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -180,6 +183,14 @@ export function ScenarioConversionMatrix({
                   {cell.available !== null && <small>נותר לתכנון: {planMoney(cell.available)} ₪</small>}
                   {cell.blocked && <small>{cell.blocked}</small>}
                 </button>}
+              {scenario.decisions.filter(d => d.source_component_id === cell.componentId).map(decision =>
+                <div key={decision.decision_id} className="scenario-conversion__saved">
+                  <strong>{decision.action === "pension" ? "קצבה מתוכננת" : "הקצאה הונית מתוכננת"}</strong>
+                  <span> {planMoney(planCents(decision.amount) ?? 0n)} ₪, {decision.effective_date}</span>
+                  {decision.validation_state === "needs_revalidation" && <small>נדרשת בדיקה מחדש</small>}
+                  <button type="button" disabled={unable} onClick={() => onEditDecision?.(decision)}>ערוך החלטה</button>
+                  <button type="button" disabled={unable} onClick={() => onRemoveDecision?.(decision.decision_id)}>מחק החלטה</button>
+                </div>)}
             </td>)}
             <td><bdi>{display(product.reconciliation?.product_discrepancy)}</bdi></td>
           </tr>)}

@@ -270,6 +270,7 @@ def build(db: Session, client_id: int) -> dict:
         "scenarios": [{
             "scenario_id": s.scenario_id,
             "name": s.name, "version": s.version, "status": s.status,
+            "retirement_date": _value(s.retirement_date),
             "preferred": bool(history and history.scenario_id == s.scenario_id),
             "decisions": sorted(decisions_by_scenario[s.scenario_id],
                                 key=lambda d: (d["component"], d["effective_date"], d["action"])),

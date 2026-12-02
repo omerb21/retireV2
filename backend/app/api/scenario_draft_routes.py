@@ -8,6 +8,8 @@ from sqlalchemy import text
 from app.db.session import get_db
 from app.schemas.scenario_draft import DraftWrite, DraftRename, DraftReplace, DraftVersion, DraftRetirementDate
 from app.schemas.scenario_severance_planning import SeverancePlanningReplace
+from app.schemas.scenario_specific_assumptions import ScenarioAssumptionsReplace
+from app.services import scenario_specific_assumptions_service as specific_assumptions
 from app.schemas.scenario_fixation_approval import (
     FixationProfessionalDraftReplace, FixationProfessionalApprovalRequest,
 )
@@ -134,6 +136,27 @@ def _severance_response(db: Session, client_id: int, scenario_id: str) -> dict:
     # Read-only, client-scoped, DB-derived facts. Historical grants are NOT
     # paid cash, liquidity, tax exemptions or permission to execute.
     return {**choices, "source_evidence": evidence}
+
+
+@router.get("/{scenario_id}/assumptions")
+def read_scenario_assumptions(request: Request, scenario_id: str,
+                              client_id: int = Path(gt=0), db: Session = Depends(get_db)):
+    try:
+        return JSONResponse(content=specific_assumptions.read(db, client_id, scenario_id),
+                            headers=NO_STORE)
+    except service.DraftError as exc:
+        return error(request, exc.status, exc.code)
+    finally:
+        db.rollback()
+
+
+@router.put("/{scenario_id}/assumptions")
+def save_scenario_assumptions(request: Request, payload: ScenarioAssumptionsReplace,
+                              scenario_id: str, client_id: int = Path(gt=0),
+                              db: Session = Depends(get_db)):
+    return _run(request, db, lambda: specific_assumptions.replace(
+        db, client_id, scenario_id, payload.expected_version,
+        [entry.model_dump() for entry in payload.assumptions], _actor(request)))
 
 
 @router.get("/{scenario_id}/severance-planning")

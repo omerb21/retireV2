@@ -149,6 +149,18 @@ def main() -> None:
             expect(page.get_by_role("button", name=re.compile("חלופה א - קצבה"))).to_be_visible()
             expect(page.get_by_role("button", name=re.compile("חלופה ב - הון"))).to_be_visible()
 
+            # Persistence, alternative isolation and immutable original product evidence.
+            persisted_response = page.request.get(BASE + f"/api/clients/{client_id}/scenario-drafts")
+            assert persisted_response.ok, persisted_response.text()
+            persisted = persisted_response.json()
+            assert len(persisted) == 2, persisted
+            for original in (first, second):
+                matching = [item for item in persisted if item["scenario_id"] == original["scenario_id"]]
+                assert len(matching) == 1 and matching[0]["decisions"] == original["decisions"], persisted
+            original_products_response = page.request.get(BASE + f"/api/clients/{client_id}/pension-products")
+            assert original_products_response.ok, original_products_response.text()
+            assert original_products_response.json() == products, "SOURCE_DATA_CHANGED_BY_SCENARIO_PLANNING"
+
             page.get_by_role("button", name="5. תוצאות והשוואה").click()
             expect(page.get_by_role("heading", name="תוצאות והשוואה")).to_be_visible()
             expect(page.get_by_role("heading", name="השוואה מרכזית של חלופות")).to_be_visible()
@@ -160,6 +172,12 @@ def main() -> None:
             page.get_by_role("button", name="שמור בחירה").click()
             expect(page.get_by_text("בחירה שמורה:", exact=False)).to_be_visible()
             capture(page, "08-preferred-scenario.png")
+            # The preferred choice must survive a fresh browser load, not just local React state.
+            page.reload(wait_until="networkidle")
+            page.get_by_role("button", name="5. תוצאות והשוואה").click()
+            expect(page.get_by_role("combobox", name="חלופה מועדפת")).to_have_value(first["scenario_id"])
+            expect(page.get_by_text("בחירה שמורה:", exact=False)).to_be_visible()
+
 
             page.get_by_role("button", name="הפק טיוטת תכנון פרישה").click()
             expect(page.get_by_role("heading", name="תכנון פרישה אישי")).to_be_visible(timeout=15000)

@@ -15,14 +15,18 @@ const emptyFormState: FormState = {
 
 function getSubmitErrorMessage(error: unknown): string {
   if (error instanceof ApiTransportError) {
-    return JSON.stringify(error.body, null, 2);
+    const body = error.body as {detail?: unknown} | null;
+    const detail = body?.detail;
+    if (detail && typeof detail === "object" && "message" in detail
+        && typeof detail.message === "string") return detail.message;
+    if (Array.isArray(detail)) {
+      const messages = detail.map(item =>
+        item && typeof item.msg === "string" ? item.msg : "").filter(Boolean);
+      if (messages.length) return messages.join(". ");
+    }
+    return "לא ניתן להשלים פתיחת תיק מקובץ. יש לבדוק את התאמת המסלקה ופרטי הלקוח.";
   }
-
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  return "לא ניתן ליצור את הלקוח.";
+  return error instanceof Error ? error.message : "לא ניתן ליצור את הלקוח.";
 }
 
 export function CreateClientScreen() {
@@ -41,8 +45,18 @@ export function CreateClientScreen() {
     setImportMessage(null);
     try {
       const result = await importClientFromClearinghouse(files);
+      const exceptions = result.import.diagnostics.flatMap(row =>
+        row.diagnostics.filter(item => item && typeof item === "object"
+          && (("unresolved" in item && item.unresolved === true)
+            || ("code" in item && ["unmapped_layer", "ambiguous_field"].includes(String(item.code))))
+          .map(() => row.filename));
       navigate(`/clients/${result.client.client_id}/workspace?step=portfolio`, {
-        state: { clientName: result.client.full_name },
+        state: {
+          importSummary: {
+            fileCount: result.import.file_count, productCount: result.import.product_count,
+            exceptionFiles: Array.from(new Set(exceptions)),
+          },
+        },
       });
     } catch (error) {
       setImportMessage(getSubmitErrorMessage(error));

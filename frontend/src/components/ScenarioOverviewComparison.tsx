@@ -9,7 +9,8 @@ const UNAVAILABLE = "טרם ניתן לחישוב";
 const measures: ReadonlyArray<{ label: string; value: (e: Evidence | undefined, s: ScenarioDraft, age: number | null) => string }> = [
   { label: "גיל פרישה", value: (_e, _s, age) => age === null ? "לא נקבע" : String(age) },
   { label: "קצבה חודשית ברוטו", value: (e, s) => e?.version === s.version && e.result?.assessment_state === "gross_estimate_ready"
-    ? e.result.financial_result?.monthly_pension_gross_ils + " ₪ (אומדן)" : UNAVAILABLE },
+    && e.result.financial_result !== null
+    ? e.result.financial_result.monthly_pension_gross_ils + " ₪ (אומדן)" : UNAVAILABLE },
   { label: "הכנסות חודשיות נוספות", value: () => UNAVAILABLE },
   { label: "סך הכנסה חודשית ברוטו", value: () => UNAVAILABLE },
   { label: "מס חודשי", value: () => "מנוע מס אישי טרם אומת" },

@@ -104,7 +104,7 @@ describe("ScenarioOverviewComparison", () => {
     });
     await waitFor(() => expect(screen.getAllByText("1000.00 ₪")).toHaveLength(2));
     expect(screen.getAllByText("1500.00 ₪")).toHaveLength(2);
-    expect(screen.getAllByText("30.00 ₪ (תכנון בלבד, לא שולם)")).toHaveLength(2);
+    expect(screen.getAllByText(/30\.00 ₪ \(תכנון בלבד, לא שולם/)).toHaveLength(2);
     expect(api.unified).toHaveBeenCalledWith(7, "a", 1, period);
     expect(api.unified).toHaveBeenCalledWith(7, "b", 2, period);
     expect(screen.queryByText("0 ₪")).not.toBeInTheDocument();

@@ -508,6 +508,9 @@ export function RetirementWorkspaceScreen() {
     setSelection([]);
     setError(null);
     setStep(next);
+    const params = new URLSearchParams(location.search);
+    params.set("step", next);
+    navigate({search: "?" + params.toString()}, {replace: true});
   }
   function openSavedScenarioFromSelection() {
     if (selection.length !== 1 || draft !== null || saveState === "saving") return;

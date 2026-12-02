@@ -269,6 +269,56 @@ def _parse_source(raw: bytes) -> list[dict]:
     return results
 
 
+def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
+    """Strict, read-only client identity extraction for the atomic intake route.
+
+    No account/product or employer node can supply a client identity. A file
+    without one explicit, uniquely identifiable person is not admitted to
+    automatic case creation; it remains eligible for normal import into an
+    already verified client.
+    """
+    if not files:
+        raise PensionProductError("EMPTY_SOURCE_BATCH", "לא נבחרו קובצי מקור", 422)
+    identities = []
+    for filename, raw in files:
+        if not raw or len(raw) > 26_214_400:
+            raise PensionProductError("INVALID_SOURCE_SIZE", "גודל קובץ המקור אינו תקין", 422)
+        if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+            raise PensionProductError("UNSAFE_IDENTITY_XML", "הקובץ מכיל הגדרות XML שאינן נתמכות", 422)
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError as error:
+            raise PensionProductError("INVALID_IDENTITY_XML", "מבנה XML אינו תקין", 422) from error
+        people = root.findall("./YeshutLakoach")
+        if len(people) != 1:
+            raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
+                                      "לא נמצאה ישות לקוח יחידה ומזוהה בקובץ. יש לפתוח תיק ידנית.", 422)
+        person = people[0]
+        def one(tag):
+            values = {node.text.strip() for node in person.findall("./" + tag)
+                      if node.text and node.text.strip()}
+            if len(values) > 1:
+                raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
+                                          "נתוני הזהות בקובץ אינם חד-משמעיים", 422)
+            return next(iter(values), None)
+        id_number = one("MISPAR-ZIHUY-LAKOACH")
+        first = one("SHEM-PRATI")
+        last = one("SHEM-MISHPACHA")
+        dob = one("TAARICH-LEIDA")
+        if not id_number or not id_number.isascii() or not id_number.isdigit() or len(id_number) != 9 or not first or not last:
+            raise PensionProductError("CLIENT_IDENTITY_INCOMPLETE",
+                                      "לא קיימים פרטי זיהוי מלאים ואמינים לפתיחת תיק מהקובץ", 422)
+        birth_date = _date(dob) if dob else None
+        if birth_date is not None and birth_date > date.today():
+            raise PensionProductError("CLIENT_BIRTH_DATE_INVALID", "תאריך לידה מאוחר מהיום", 422)
+        identities.append({"id_number": id_number, "full_name": first + " " + last,
+                           "birth_date": birth_date})
+    if any(item != identities[0] for item in identities[1:]):
+        raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
+                                  "הקבצים אינם משויכים לאותו לקוח באופן חד-משמעי", 409)
+    return identities[0]
+
+
 def _prepare_batch(files: list[tuple[str, bytes]]) -> tuple[str, list[dict], list[dict]]:
     if not files:
         raise PensionProductError("EMPTY_SOURCE_BATCH", "יש לבחור לפחות קובץ אחד", 422)

@@ -18,6 +18,10 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - name: Log exact branch commit and tree
+        run: |
+          echo "WORKFLOW_472_HEAD=$(git rev-parse HEAD)"
+          echo "WORKFLOW_472_TREE=$(git rev-parse HEAD^{tree})"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

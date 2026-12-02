@@ -12,8 +12,8 @@ import {
 } from "./scenarioConversionPlan";
 
 interface Props {
-  clientId: number;
-  onSeveranceSaved: (scenarioId: string) => Promise<void>;
+  clientId?: number;
+  onSeveranceSaved?: (scenarioId: string) => Promise<void>;
   products: PensionProduct[];
   scenario: ScenarioDraft;
   disabled: boolean;
@@ -228,7 +228,7 @@ export function ScenarioConversionMatrix({
         </tbody>
       </table>
     </div>
-    {severanceSource && <section aria-label="החלטות פיצויים מתוך טבלת המוצרים">
+    {severanceSource && clientId !== undefined && onSeveranceSaved && <section aria-label="החלטות פיצויים מתוך טבלת המוצרים">
       <button type="button" onClick={() => setSeveranceSource(null)}>סגור תכנון פיצויים</button>
       <ScenarioSeverancePlanningPanel key={`${clientId}:${scenario.scenario_id}:${severanceSource}`}
         clientId={clientId} scenario={scenario} products={products}

@@ -234,6 +234,12 @@ export function ScenarioConversionMatrix({
         clientId={clientId} scenario={scenario} products={products}
         sourceComponentId={severanceSource} onSaved={onSeveranceSaved} />
     </section>}
+    {clientId !== undefined && onSeveranceSaved && <details className="professional-workspace__advanced">
+      <summary>מענקים היסטוריים שאינם רכיב מוצר</summary>
+      <ScenarioSeverancePlanningPanel key={`grants:${clientId}:${scenario.scenario_id}`}
+        clientId={clientId} scenario={scenario} products={products}
+        grantsOnly onSaved={onSeveranceSaved} />
+    </details>}
     <form className="scenario-conversion__plan" onSubmit={event => void save(event)}>
       <div>
         <strong>{chosen.length ? `${scope} - ${chosen.length} רכיבים` : "בחר מה להמיר בטבלה"}</strong>

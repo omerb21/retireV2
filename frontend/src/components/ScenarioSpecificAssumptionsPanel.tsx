@@ -11,6 +11,7 @@ type Snapshot = {
 export function ScenarioSpecificAssumptionsPanel({ clientId, scenario, onSaved }: {
   clientId: number; scenario: ScenarioDraft; onSaved: (id: string) => Promise<void>;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [items, setItems] = useState<Entry[]>([]);
   const [input, setInput] = useState<Entry>({ title: "", value: "", rationale: "" });
   const [version, setVersion] = useState<number | null>(null);
@@ -19,6 +20,7 @@ export function ScenarioSpecificAssumptionsPanel({ clientId, scenario, onSaved }
   const url = buildApiUrl(`/clients/${clientId}/scenario-drafts/${encodeURIComponent(scenario.scenario_id)}/assumptions`);
 
   useEffect(() => {
+    if (!expanded) return;
     let current = true;
     setVersion(null);
     setError(null);
@@ -31,7 +33,7 @@ export function ScenarioSpecificAssumptionsPanel({ clientId, scenario, onSaved }
       if (current) { setItems(result.assumptions); setVersion(result.scenario_version); }
     }).catch(cause => { if (current) setError(cause instanceof Error ? cause.message : "טעינת הנחות נכשלה."); });
     return () => { current = false; };
-  }, [url, clientId, scenario.scenario_id, scenario.version]);
+  }, [url, clientId, scenario.scenario_id, scenario.version, expanded]);
 
   async function save(next: Entry[]) {
     if (busy || version !== scenario.version) return;
@@ -63,11 +65,12 @@ export function ScenarioSpecificAssumptionsPanel({ clientId, scenario, onSaved }
     void save([...items, entry]);
   }
 
-  return <details className="professional-workspace__advanced">
+  return <details className="professional-workspace__advanced"
+    onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>הנחות ייחודיות לחלופה (לפי הצורך)</summary>
     <p>הנחות כלליות מוזנות פעם אחת בנתונים המשלימים. כאן נרשמים רק שינויים ייחודיים לחלופה, ללא חישוב אוטומטי.</p>
-    {error && <p role="alert">{error}</p>}
-    {version === null ? <p>טוען הנחות...</p> : <>
+    {expanded && error && <p role="alert">{error}</p>}
+    {expanded && (version === null ? <p>טוען הנחות...</p> : <>
       {items.length === 0 && <p>לא נרשמו הנחות מיוחדות לחלופה.</p>}
       <ul>{items.map((item, index) => <li key={index}>
         <strong>{item.title}: {item.value}</strong> - {item.rationale}
@@ -85,6 +88,6 @@ export function ScenarioSpecificAssumptionsPanel({ clientId, scenario, onSaved }
           שמור הנחה לחלופה
         </button>
       </form>
-    </>}
+    </>)}
   </details>;
 }

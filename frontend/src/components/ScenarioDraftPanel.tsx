@@ -9,6 +9,7 @@ import { previewDraftDecision, type CheckedPermissionComponent } from "../api/sc
 import { ScenarioSeverancePlanningPanel } from "./ScenarioSeverancePlanningPanel";
 import { ScenarioFixationProfessionalReviewPanel } from "./ScenarioFixationProfessionalReviewPanel";
 import { ScenarioMonthlyComparisonPanel } from "./ScenarioMonthlyComparisonPanel";
+import { ScenarioOverviewComparison } from "./ScenarioOverviewComparison";
 import { M11PreferredScenarioPanel } from "./M11PreferredScenarioPanel";
 import { readStage6GrossResultsCapability } from "../api/scenarioStage6Api";
 import {
@@ -95,6 +96,7 @@ interface Props {
   preferredScenarioId?: string | null;
   onScenarioSelected?: (scenarioId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  retirementAge?: number | null;
 }
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "אירעה שגיאה בשמירת הטיוטה.";
@@ -111,7 +113,7 @@ function preferredDraftId(
 const exactAmount = (value: string): boolean => /^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?$/.test(value) && !/^0+(?:\.0{1,2})?$/.test(value);
 export function ScenarioDraftPanel({
   clientId, products, initialSource, view = "planning",
-  preferredScenarioId = null, onScenarioSelected, onDirtyChange,
+  preferredScenarioId = null, onScenarioSelected, onDirtyChange, retirementAge = null,
 }: Props) {
   const [drafts, setDrafts] = useState<ScenarioDraft[]>([]);
   const [localSelected, setLocalSelected] = useState<string | null>(null);
@@ -520,6 +522,7 @@ export function ScenarioDraftPanel({
       </li>)}</ul>
       </>}
     </div>}
+    {view === "results" && <ScenarioOverviewComparison clientId={clientId} scenarios={visibleDrafts} retirementAge={retirementAge}/>}
     {view === "results" && stage6Enabled &&
       <ScenarioMonthlyComparisonPanel clientId={clientId} scenarios={visibleDrafts}/>}
   </section>;

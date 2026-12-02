@@ -102,7 +102,7 @@ def render_pdf(doc: dict) -> bytes:
         story.append(item)
     story += [_p("טיוטת תכנון פרישה",19),
               _p("מסמך עבודה בלבד. אין לראות בו תכנון סופי או אישור תקינות חישובים."),
-              _p("מועד הפקה UTC: "+doc["generated_at"][:19].replace("T"," "))]
+              _p("מועד הפקה: "+_date(doc["generated_at"])+" "+doc["generated_at"][11:16]+" UTC")]
     client=doc["client"]
     retirement = ("תאריך "+_date(client["planned_retirement_date"]) if client["planned_retirement_date"]
                   else "גיל "+str(client["planned_retirement_age"])
@@ -132,10 +132,19 @@ def render_pdf(doc: dict) -> bytes:
     for scenario in doc["scenarios"]:
         story.append(_p(scenario["name"]+(" (מועדפת)" if scenario["preferred"] else "")
                         +(" - מחייבת אימות" if scenario["status"]=="needs_revalidation" else "")))
-        table(["רכיב","החלטה","סכום שהוזן ₪","מצב"],
+        table(["רכיב","החלטה","סכום שהוזן ₪","מועד","מצב"],
               [[_he(d["component"]),_he(d["action"]),
-                _money(d["declared_amount"]),_he(d["validation_state"])] for d in scenario["decisions"]])
+                _money(d["declared_amount"]),_date(d["effective_date"]),
+                _he(d["validation_state"])] for d in scenario["decisions"]])
     if not doc["scenarios"]: story.append(_p("אין חלופות פעילות."))
+    section("השוואת חלופות - מצב תכנון בלבד")
+    table(["חלופה","החלטות שמורות","קצבה בתכנון","הון בתכנון","תוצאה כספית מאומתת"], [
+        [scenario["name"], str(len(scenario["decisions"])),
+         str(sum(1 for d in scenario["decisions"] if d["action"] == "pension")),
+         str(sum(1 for d in scenario["decisions"] if d["action"] == "capital_asset")),
+         "ראו נספח התוצאות אם צורף; אין להשוות ברוטו לנטו"]
+        for scenario in doc["scenarios"]
+    ])
     unified = doc.get("unified_financial_results")
     if unified:
         section("תוצאות מאוחדות לחלופה - אומדן וראיות בלבד")
@@ -180,10 +189,10 @@ def render_pdf(doc: dict) -> bytes:
         for key, label in names.items():
             reasons = unified["domains"][key].get("blockers", [])
             if reasons:
-                story.append(_p(label + " - סיבות חסימה: " + ", ".join(reasons), 8))
+                story.append(_p(label + " - חסום עד השלמת בדיקות המקור והכשירות. פירוט מקצועי בסביבת העבודה.", 8))
         net_reasons = unified["net_income"].get("blockers", [])
         if net_reasons:
-            story.append(_p("הכנסה נטו - סיבות חסימה: " + ", ".join(net_reasons), 8))
+            story.append(_p("הכנסה נטו - לא הופקה בהיעדר חישוב מס אישי מאומת.", 8))
         severance_planning = unified["domains"]["severance"].get("planning")
         if severance_planning:
             section("בחירות פיצויים בתכנון - ללא אישור תשלום או פטור")

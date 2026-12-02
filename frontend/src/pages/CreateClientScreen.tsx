@@ -112,7 +112,7 @@ export function CreateClientScreen() {
         <p>הקבצים ייבדקו לפני יצירת תיק. אם הזהות אינה חד-משמעית, לא ייווצר תיק ולא תיקלט יתרה.</p>
         <form onSubmit={handleImport}>
           <label>קובצי מסלקה (XML)
-            <input type="file" accept=".xml,.dat" multiple required disabled={isSubmitting}
+            <input type="file" accept=".xml,.dat" multiple disabled={isSubmitting}
               onChange={event => setFiles(Array.from(event.target.files ?? []))}/>
           </label>
           <p>{files.length ? `נבחרו ${files.length} קבצים` : "לא נבחרו קבצים"}</p>

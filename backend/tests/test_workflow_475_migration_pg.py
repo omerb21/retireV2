@@ -8,14 +8,49 @@ import subprocess
 import sys
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
+
+from app import main as app_main
+from app.db import session as db_session
+from app.security.config import AuthConfig
 
 BACKEND = Path(__file__).resolve().parents[1]
 PREVIOUS = "f330a1c2d3e4"
 CURRENT = "a474c2d8e190"
 
 
-def test_existing_scenarios_survive_upgrade_and_downgrade_is_guarded():
+def _production_config() -> AuthConfig:
+    return AuthConfig(
+        production=True,
+        ingress_mode="railway_public_edge",
+        public_origin="https://synthetic-workflow.invalid",
+        public_authority="synthetic-workflow.invalid",
+        username="synthetic-planner",
+        password_hash="unused-by-health-probe",
+        dummy_password_hash="unused-by-health-probe-too",
+        actor_id="planner:workflow-482",
+        session_secret=b"s" * 32,
+        rate_limit_secret=b"r" * 32,
+    )
+
+
+def _reset_runtime_database_pool() -> None:
+    if db_session.SessionLocal is not None:
+        bind = db_session.SessionLocal.kw.get("bind")
+        if bind is not None:
+            bind.dispose()
+    db_session.SessionLocal = None
+
+
+def _assert_readiness(expected_status: int) -> None:
+    _reset_runtime_database_pool()
+    with TestClient(app_main.create_app(_production_config())) as client:
+        response = client.get("/healthz/ready", headers={"host": "healthcheck.railway.app"})
+        assert response.status_code == expected_status, response.text
+
+
+def test_existing_scenarios_survive_upgrade_and_downgrade_is_guarded(monkeypatch):
     url = os.environ["WORKFLOW_475_MIGRATION_TEST_URL"]
     assert "127.0.0.1:5432/retire_v2_migration_475" in url, "Not an approved disposable database"
     engine = create_engine(url)
@@ -100,4 +135,17 @@ def test_existing_scenarios_survive_upgrade_and_downgrade_is_guarded():
             WHERE d.scenario_id='scenario-legacy-475'
         """)).one()) == before
     alembic("upgrade", CURRENT)
+    assert app_main.EXPECTED_ALEMBIC_HEAD == CURRENT
+    monkeypatch.setenv("DATABASE_URL", url)
+    _assert_readiness(200)
+
+    # The production startup gate must remain fail-closed when the recorded
+    # revision does not identify the schema expected by this application.
+    with engine.begin() as db:
+        db.execute(text("UPDATE alembic_version SET version_num=:revision"), {"revision": PREVIOUS})
+    _assert_readiness(503)
+    with engine.begin() as db:
+        db.execute(text("UPDATE alembic_version SET version_num=:revision"), {"revision": CURRENT})
+    _assert_readiness(200)
+    _reset_runtime_database_pool()
     engine.dispose()

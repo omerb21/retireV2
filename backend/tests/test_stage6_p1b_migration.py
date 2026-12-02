@@ -16,8 +16,9 @@ def test_stage6_p1b_remains_in_single_linear_readiness_history():
     config = Config()
     config.set_main_option("script_location", str(base / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["f330a1c2d3e4"]
-    assert EXPECTED_ALEMBIC_HEAD == "f330a1c2d3e4"
+    assert scripts.get_heads() == ["a474c2d8e190"]
+    assert EXPECTED_ALEMBIC_HEAD == "a474c2d8e190"
+    assert scripts.get_revision("a474c2d8e190").down_revision == "f330a1c2d3e4"
     assert scripts.get_revision("d6f1a9c3b704").down_revision == "c5e019a47d62"
 
 

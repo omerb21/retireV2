@@ -206,7 +206,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     });
     open();
     await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
-    fireEvent.click(screen.getByRole("button", { name: "1. לקוח ותיק" }));
+    fireEvent.click(screen.getByRole("button", { name: "1. תיק לקוח" }));
     expect(screen.getByRole("region", { name: "פרטי הלקוח ותכנון פרישה" })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "מגדר" }), { target: { value: "זכר" } });
     fireEvent.click(screen.getByRole("button", { name: "שמירת פרטי תיק" }));
@@ -581,7 +581,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     await screen.findByRole("heading", { name: "רשומות תעסוקה (0)" });
     fireEvent.click(screen.getByRole("button", { name: "הוסף רשומת תעסוקה" }));
     fireEvent.change(screen.getByRole("textbox", { name: "שם מעסיק" }), { target: { value: "מעסיק חדש" } });
-    fireEvent.change(screen.getByLabelText("תאריך תחילה"), { target: { value: "2020-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך תחילה"), { target: { value: "01/01/2020" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור רשומת תעסוקה חדשה" }));
     await screen.findByRole("heading", { name: "רשומות תעסוקה (1)" });
     expect(createEmploymentRecord).toHaveBeenCalledWith(1, {
@@ -610,12 +610,12 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     await screen.findByRole("heading", { name: "רשומות תעסוקה (0)" });
     fireEvent.click(screen.getByRole("button", { name: "הוסף רשומת תעסוקה" }));
     fireEvent.change(screen.getByRole("textbox", { name: "שם מעסיק" }), { target: { value: "מעסיק היסטורי" } });
-    fireEvent.change(screen.getByLabelText("תאריך תחילה"), { target: { value: "2000-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך תחילה"), { target: { value: "01/01/2000" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "מועסק כיום" }));
-    fireEvent.change(screen.getByLabelText("תאריך סיום"), { target: { value: "2020-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך סיום"), { target: { value: "01/01/2020" } });
     fireEvent.change(screen.getByLabelText("מצב מענק הפיצויים הפטור"), { target: { value: "recorded" } });
     fireEvent.change(screen.getByRole("textbox", { name: "מספר תיק ניכויים" }), { target: { value: "12345" } });
-    fireEvent.change(screen.getByLabelText("מועד קבלת מענק"), { target: { value: "2020-02-01" } });
+    fireEvent.change(screen.getByLabelText("מועד קבלת מענק"), { target: { value: "01/02/2020" } });
     fireEvent.change(screen.getByRole("textbox", { name: "מענק פיצויים פטור מדווח" }), { target: { value: "1200" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור רשומת תעסוקה חדשה" }));
     await waitFor(() => expect(createHistoricalEmploymentSettlement).toHaveBeenCalledWith(1, {
@@ -643,7 +643,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     await screen.findByRole("heading", { name: "רשומות תעסוקה (1)" });
     fireEvent.click(screen.getByRole("button", { name: "הוסף מענק לתקופת העסקה" }));
     fireEvent.change(screen.getByRole("textbox", { name: "מספר תיק ניכויים" }), { target: { value: "123456789" } });
-    fireEvent.change(screen.getByLabelText("מועד קבלת מענק"), { target: { value: "2020-02-01" } });
+    fireEvent.change(screen.getByLabelText("מועד קבלת מענק"), { target: { value: "01/02/2020" } });
     fireEvent.change(screen.getByRole("textbox", { name: "סכום מענק פטור מדווח" }), { target: { value: "1200.00" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור מענק חדש" }));
     await screen.findByText(/מענק משויך: מעסיק קודם/);

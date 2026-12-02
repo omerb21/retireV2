@@ -69,7 +69,7 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
   }, [clientId, revision, month]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const metrics = [
-    { label: "גיל פרישה", value: () => "לא נקבע בנפרד לחלופה" },
+    { label: "גיל פרישה", value: (_e: Evidence | undefined, s: ScenarioDraft) => s.retirement_age == null ? "לא נקבע בנפרד לחלופה" : `${s.retirement_age} (מועד: ${s.retirement_date})` },
     { label: "קצבה חודשית ברוטו", value: (e: Evidence | undefined, s: ScenarioDraft) => {
       if (s.status !== "draft" || !e || e.version !== s.version) return UNAVAILABLE;
       const aggregate = e.unified?.domain_results.pension_gross;
@@ -132,7 +132,7 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
     <label>חודש להשוואת הכנסות ברוטו
       <input type="month" value={month} onChange={event => setMonth(event.target.value)} />
     </label>
-    <p>גיל פרישה אישי לחלופה אינו שמור כיום בהחלטות החלופה. לא נשתמש בגיל הכללי של הלקוח כתחליף.</p>
+    <p>גיל הפרישה מחושב ממועד החלופה ותאריך הלידה, ולא מהתכנון הכללי בתיק.</p>
     {loading && <p role="status">בודק תוצאות כשירות לחלופות...</p>}
     <div style={{ overflowX: "auto" }}><table>
       <thead><tr><th scope="col">מדד</th>{available.map(s => <th key={s.scenario_id}>{s.name}</th>)}</tr></thead>

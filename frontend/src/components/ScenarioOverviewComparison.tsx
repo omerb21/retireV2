@@ -20,8 +20,9 @@ const money = (value: unknown) => typeof value === "string" && MONEY.test(value)
 /**
  * Every value belongs to the same scenario/version. Separate Stage 6 reads
  * cannot be added to an unrelated source snapshot or treated as net income.
- * A retirement date for each alternative does not exist in the draft schema:
- * the common client age is NOT misrepresented as a scenario-specific choice.
+ * An independent retirement date is stored in each scenario. Financial outputs
+ * are shown only when their authoritative calculation basis matches that date,
+ * or when the measure is a separately dated planning decision.
  */
 export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
   const available = useMemo(() => scenarios.filter(s => s.client_id === clientId && s.status !== "archived"),
@@ -68,6 +69,23 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
   }, [clientId, revision, month]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function timingCompatible(metric: string, scenario: ScenarioDraft, entry?: Evidence): boolean {
+    if (!scenario.retirement_date || metric === "גיל פרישה") return true;
+    // A dated allocation is an independent scenario decision, not a retirement
+    // date-based income calculation. Its version and fingerprint are validated
+    // separately in the metric renderer.
+    if (metric === "משיכות הוניות") return true;
+    if (metric !== "קצבה חודשית ברוטו" || !entry || entry.version !== scenario.version) return false;
+    const intended = scenario.retirement_date;
+    const unifiedPension = entry.unified?.domain_results.pension_gross;
+    if (entry.unified) {
+      return unifiedPension?.state === "NONBINDING_ESTIMATE"
+        && unifiedPension.result?.comparison_basis?.retirement_target_date === intended;
+    }
+    if (entry.pension) return entry.pension.comparison_basis?.retirement_target_date === intended;
+    return entry.admission?.financial_result?.comparison_basis.retirement_target_date === intended;
+  }
 
   const metrics = [
     { label: "גיל פרישה", value: (_e: Evidence | undefined, s: ScenarioDraft) => s.retirement_age == null ? "לא נקבע בנפרד לחלופה" : `${s.retirement_age} (מועד: ${formatIsoDate(s.retirement_date!)})` },
@@ -138,7 +156,7 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
     <div style={{ overflowX: "auto" }}><table>
       <thead><tr><th scope="col">מדד</th>{available.map(s => <th key={s.scenario_id}>{s.name}</th>)}</tr></thead>
       <tbody>{metrics.map(metric => <tr key={metric.label}><th scope="row">{metric.label}</th>
-        {available.map(s => <td key={s.scenario_id}>{loading ? "טוען..." : s.retirement_date && metric.label !== "גיל פרישה" ? "ממתין לתוצאה מותאמת למועד החלופה" : metric.value(evidence[s.scenario_id], s)}</td>)}
+        {available.map(s => <td key={s.scenario_id}>{loading ? "טוען..." : !timingCompatible(metric.label, s, evidence[s.scenario_id]) ? "ממתין לתוצאה מותאמת למועד החלופה" : metric.value(evidence[s.scenario_id], s)}</td>)}
       </tr>)}</tbody>
     </table></div>
     {!available.length && <p>לא נמצאו חלופות זמינות להשוואה.</p>}

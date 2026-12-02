@@ -129,7 +129,7 @@ def _source_valid(source: object, client_id: int, decision: Mapping) -> bool:
 
 def validate_inert_manifest(value: object) -> dict:
     """Validate the complete closed manifest and return a detached copy."""
-    if type(value) is not dict or set(value) != MANIFEST_FIELDS:
+    if type(value) is not dict or set(value) not in (MANIFEST_FIELDS, MANIFEST_FIELDS | {"retirement_date"}):
         raise ManifestValidationError("MANIFEST_SHAPE_INVALID")
     if (
         value.get("schema_version") != "SCENARIO_INERT_MANIFEST_V1"
@@ -144,6 +144,8 @@ def validate_inert_manifest(value: object) -> dict:
         or value.get("authority_state") != "NOT_EVALUATED"
     ):
         raise ManifestValidationError("MANIFEST_CONTRACT_INVALID")
+    if "retirement_date" in value and not _canonical_date(value["retirement_date"]):
+        raise ManifestValidationError("RETIREMENT_DATE_INVALID")
     seen: set[str] = set()
     for decision in value["decisions"]:
         if type(decision) is not dict or set(decision) != DECISION_FIELDS:
@@ -172,6 +174,8 @@ def validate_inert_manifest(value: object) -> dict:
         ):
             raise ManifestValidationError("SOURCE_EVIDENCE_INVALID")
     identity = {key: value[key] for key in MANIFEST_IDENTITY_FIELDS}
+    if "retirement_date" in value:
+        identity["retirement_date"] = value["retirement_date"]
     if (
         not isinstance(value.get("manifest_fingerprint"), str)
         or SHA256_RE.fullmatch(value["manifest_fingerprint"]) is None
@@ -226,6 +230,8 @@ def build_inert_manifest(db: Session, client_id: int, scenario_id: str) -> dict:
         "scenario_status": scenario.status,
         "decisions": evidence,
     }
+    if scenario.retirement_date is not None:
+        identity["retirement_date"] = scenario.retirement_date.isoformat()
     manifest = {
         **identity,
         "manifest_fingerprint": _fingerprint(identity),

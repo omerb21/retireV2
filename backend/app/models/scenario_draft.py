@@ -40,7 +40,7 @@ class ScenarioDraftDecision(Base):
     source_component_id: Mapped[str] = mapped_column(String(64), nullable=False)
     component_code: Mapped[str] = mapped_column(String(128), nullable=False)
     amount: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
-    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
     effective_date: Mapped[date] = mapped_column(Date, nullable=False)
     validation_state: Mapped[str] = mapped_column(String(32), nullable=False, default="unverified")
     product_version_at_review: Mapped[int | None] = mapped_column(Integer)

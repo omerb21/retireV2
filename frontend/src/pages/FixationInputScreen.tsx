@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { HebrewDateInput } from "../components/HebrewDateInput";
 
 import {
   ApiTransportError as ClientApiTransportError,
@@ -653,11 +654,10 @@ export function FixationInputScreen() {
         <form onSubmit={handleCreateDate}>
           <label>
             יום זכאות
-            <input
-              aria-label="Eligibility Date Evidence"
-              type="date"
+            <HebrewDateInput
+              ariaLabel="Eligibility Date Evidence"
               value={form.newEligibilityDate}
-              onChange={(event) => updateForm("newEligibilityDate", event.target.value)}
+              onChange={(value) => updateForm("newEligibilityDate", value)}
             />
           </label>
           <button type="submit" disabled={isCreatingDate}>
@@ -673,8 +673,8 @@ export function FixationInputScreen() {
         <label>Calculation Version <input value={form.calculationVersion} onChange={(event) => updateForm("calculationVersion", event.target.value)} /></label>
         <label>Parameter Set ID <input value={form.parameterSetId} onChange={(event) => updateForm("parameterSetId", event.target.value)} /></label>
         <label>Parameter Tax Year <input type="number" value={form.parameterTaxYear} onChange={(event) => updateForm("parameterTaxYear", event.target.value)} /></label>
-        <label>Effective From <input type="date" value={form.parameterEffectiveFrom} onChange={(event) => updateForm("parameterEffectiveFrom", event.target.value)} /></label>
-        <label>Effective To <input type="date" value={form.parameterEffectiveTo} onChange={(event) => updateForm("parameterEffectiveTo", event.target.value)} /></label>
+        <label>Effective From <HebrewDateInput value={form.parameterEffectiveFrom} onChange={(value) => updateForm("parameterEffectiveFrom", value)} /></label>
+        <label>Effective To <HebrewDateInput value={form.parameterEffectiveTo} onChange={(value) => updateForm("parameterEffectiveTo", value)} /></label>
         <label>Monthly Cap <input type="number" step="any" value={form.monthlyCap} onChange={(event) => updateForm("monthlyCap", event.target.value)} /></label>
         <label>Exemption Percentage <input type="number" step="any" value={form.exemptionPercentage} onChange={(event) => updateForm("exemptionPercentage", event.target.value)} /></label>
         <label>Capital Multiplier <input type="number" step="any" value={form.capitalMultiplier} onChange={(event) => updateForm("capitalMultiplier", event.target.value)} /></label>

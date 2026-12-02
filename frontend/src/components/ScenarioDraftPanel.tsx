@@ -58,7 +58,7 @@ function SavedDecisionEvidence({ clientId, scenarioId, scenarioVersion, decision
   const changed = result.data && (decision.product_version_at_review === null
     || result.data.preview_product_version !== decision.product_version_at_review);
   const unverified = decision.validation_state === "needs_revalidation" || changed || result.stale;
-  const action = decision.action === "pension" ? "קצבה" : "הון";
+  const action = decision.action === "pension" ? "קצבה" : decision.action === "capitalization_planned" ? "היוון מתוכנן" : "נכס הוני";
   return <div role="region" aria-label={`ראיות החלטה ${decision.decision_id}`}>
     <p>מקור: <bdi>{decision.source_product_id}</bdi> / <bdi>{decision.source_component_id}</bdi>
       {" | "}גרסת מקור בשמירה: {decision.product_version_at_review ?? "UNKNOWN"}

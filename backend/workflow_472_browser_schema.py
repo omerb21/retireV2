@@ -36,11 +36,25 @@ required = (
 )
 missing = [name for name in required if name not in tables]
 assert not missing, "Missing required canonical tables: " + repr(missing)
+# Extend only to transitive foreign-key parents of selected canonical models.
+# Keep the two unused legacy references as explicit disposable fixture stubs.
+stubs = {"m02_intake_records", "canonical_conversions"}
+needed = set(required)
+while True:
+    parents = {
+        fk.column.table.name
+        for name in needed for fk in tables[name].foreign_keys
+        if fk.column.table.name not in stubs
+    }
+    new = parents - needed
+    if not new:
+        break
+    needed.update(new)
 engine = create_engine(os.environ["DATABASE_URL"])
 with engine.begin() as conn:
     assert int(conn.scalar(text("SHOW server_version_num"))) // 10000 == 16
     # Do not create the legacy M02 SQLite-specific model in a PG16 smoke test.
     conn.execute(text("CREATE TABLE m02_intake_records (intake_id VARCHAR(64) PRIMARY KEY)"))
     conn.execute(text("CREATE TABLE canonical_conversions (conversion_id VARCHAR(64) PRIMARY KEY)"))
-    Base.metadata.create_all(conn, tables=[tables[name] for name in required], checkfirst=True)
+    Base.metadata.create_all(conn, tables=[tables[name] for name in sorted(needed)], checkfirst=True)
 print("WORKFLOW_DISPOSABLE_PG16_SCHEMA_READY", sorted(required))

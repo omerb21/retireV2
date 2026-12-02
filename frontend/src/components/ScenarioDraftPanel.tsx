@@ -467,14 +467,18 @@ export function ScenarioDraftPanel({
         products={products} scenario={active} disabled={active.status !== "draft"}
         busy={busy} initialSource={initialSource}
         onApply={saveConversionBatch} onDirtyChange={setConversionDirty} />}
-      {view === "planning" && <ScenarioSeverancePlanningPanel
-        key={`severance:${clientId}:${active.scenario_id}`}
-        clientId={clientId} scenario={active} products={products}
-        onSaved={async id => { await reload(id); }} />}
-      {view === "planning" && <ScenarioFixationProfessionalReviewPanel
-        key={`fixation-review:${clientId}:${active.scenario_id}`}
-        clientId={clientId} scenario={active}
-        onScenarioRefresh={async () => { await reload(active.scenario_id); }} />}
+      {view === "planning" && <details className="professional-workspace__advanced">
+        <summary>הכרעות פיצויים, מענקים וקיבוע זכויות לפעולות שנבחרו</summary>
+        <p>בדיקות מקצועיות הנדרשות לצורך תוצאה כשירה. הנתונים וההחלטות שנשמרו בחלופה אינם מוזנים מחדש.</p>
+        <ScenarioSeverancePlanningPanel
+          key={`severance:${clientId}:${active.scenario_id}`}
+          clientId={clientId} scenario={active} products={products}
+          onSaved={async id => { await reload(id); }} />
+        <ScenarioFixationProfessionalReviewPanel
+          key={`fixation-review:${clientId}:${active.scenario_id}`}
+          clientId={clientId} scenario={active}
+          onScenarioRefresh={async () => { await reload(active.scenario_id); }} />
+      </details>}
       {view === "results" && stage6Enabled && active.decisions.length > 0 &&
         <ScenarioStage6Panel key={`${clientId}:${active.scenario_id}:${active.version}:${active.status}`}
           clientId={clientId} scenario={active} onSaved={reload} autoInspectAllocations/>}

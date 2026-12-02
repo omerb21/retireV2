@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 
 from app.db.session import get_db
-from app.schemas.scenario_draft import DraftWrite, DraftRename, DraftReplace, DraftVersion
+from app.schemas.scenario_draft import DraftWrite, DraftRename, DraftReplace, DraftVersion, DraftRetirementDate
 from app.schemas.scenario_severance_planning import SeverancePlanningReplace
 from app.schemas.scenario_fixation_approval import (
     FixationProfessionalDraftReplace, FixationProfessionalApprovalRequest,
@@ -109,6 +109,15 @@ def rename_scenario(request: Request, payload: DraftRename, scenario_id: str, cl
     return _run(request, db, lambda: service.rename(
         db, client_id, scenario_id, payload.name, payload.expected_version, _actor(request),
     ))
+
+
+@router.put("/{scenario_id}/retirement-date")
+def save_scenario_retirement_date(request: Request, payload: DraftRetirementDate,
+                                 scenario_id: str, client_id: int = Path(gt=0),
+                                 db: Session = Depends(get_db)):
+    return _run(request, db, lambda: service.change_retirement_date(
+        db, client_id, scenario_id, expected_version=payload.expected_version,
+        retirement_date=payload.retirement_date, actor=_actor(request)))
 
 
 @router.post("/{scenario_id}/archive")

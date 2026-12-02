@@ -13,7 +13,7 @@ type Evidence = {
 const UNAVAILABLE = "טרם ניתן לחישוב";
 const HASH = /^[0-9a-f]{64}$/;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-const MONEY = /^(0|[1-9][0-9]*)(\.[0-9]+)?$/;
+const MONEY = /^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$/;
 const money = (value: unknown) => typeof value === "string" && MONEY.test(value) ? value + " ₪" : UNAVAILABLE;
 
 /**
@@ -78,6 +78,7 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
           && HASH.test(aggregate.result_fingerprint ?? "")) {
         return money(aggregate.result.monthly_pension_gross_total_ils) + " (אומדן)";
       }
+      if (e.unified) return UNAVAILABLE;
       if (e.pension?.aggregation_state === "COMPLETE"
           && e.pension.monthly_pension_gross_total_ils !== null) {
         return money(e.pension.monthly_pension_gross_total_ils) + " (אומדן)";

@@ -14,12 +14,8 @@ from sqlalchemy.orm import Session
 
 from app.api import scenario_stage6_internal_routes as routes
 from app.models.pension_product import PensionProduct, PensionProductComponent
-from tests.test_scenario_unified_engine_binding_postgresql import pg16 as pg16_base
-
-
-@pytest.fixture
-def pg16(pg16_base):
-    return pg16_base
+from tests.test_scenario_unified_engine_binding_postgresql import pg16
+from tests.test_scenario_unified_result_real_postgresql import pg16 as pg16_base
 
 
 def test_real_pg16_unified_workflow_consumer_version_month_and_no_source_writes(pg16, monkeypatch):

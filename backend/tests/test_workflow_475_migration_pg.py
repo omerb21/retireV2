@@ -50,8 +50,9 @@ def test_existing_scenarios_survive_upgrade_and_downgrade_is_guarded():
         """))
         db.execute(text("""
             INSERT INTO scenario_draft_revisions(revision_id,scenario_id,version,action,snapshot_json,actor)
-            VALUES ('legacy-revision-475','scenario-legacy-475',2,'replace','{"legacy":true}','synthetic')
-        """))
+            VALUES ('legacy-revision-475','scenario-legacy-475',2,'replace',
+                CAST(:snapshot_json AS JSON),'synthetic')
+        """), {"snapshot_json": '{"legacy":true}'})
     with engine.connect() as db:
         before = tuple(db.execute(text("""
             SELECT d.scenario_id,d.version,x.decision_id,x.action,x.amount,x.effective_date

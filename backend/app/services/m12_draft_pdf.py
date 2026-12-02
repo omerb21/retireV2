@@ -45,6 +45,19 @@ def _he(value):
         return "לא נמסר"
     return _LABELS.get(str(value), str(value))
 
+def _date(value):
+    """Display source dates in DD/MM/YYYY while retaining ISO in storage/API."""
+    if value is None or value == "":
+        return "לא נמסר"
+    from datetime import date as _date_type
+    if isinstance(value, _date_type):
+        return value.strftime("%d/%m/%Y")
+    text = str(value)
+    try:
+        return _date_type.fromisoformat(text[:10]).strftime("%d/%m/%Y")
+    except ValueError:
+        return text
+
 def _money(value):
     """Format existing source amounts without converting absence to zero."""
     if value is None or value == "":
@@ -91,7 +104,7 @@ def render_pdf(doc: dict) -> bytes:
               _p("מסמך עבודה בלבד. אין לראות בו תכנון סופי או אישור תקינות חישובים."),
               _p("מועד הפקה UTC: "+doc["generated_at"][:19].replace("T"," "))]
     client=doc["client"]
-    retirement = ("תאריך "+client["planned_retirement_date"] if client["planned_retirement_date"]
+    retirement = ("תאריך "+_date(client["planned_retirement_date"]) if client["planned_retirement_date"]
                   else "גיל "+str(client["planned_retirement_age"])
                   if client["planned_retirement_age"] is not None else "לא נמסר")
     section("פרטי הלקוח")
@@ -99,11 +112,11 @@ def render_pdf(doc: dict) -> bytes:
           [[client["name"],_he(client.get("employment_status")),retirement]])
     section("מוצרים פנסיוניים - נתוני מקור")
     table(["מוצר","גוף מנהל","סוג","יתרה מדווחת ₪","מועד נתונים","אימות"],
-          [[p["name"],p["provider"],_he(p["type"]),_money(p["reported_total"]),p["statement_date"],_he(p["verification"])]
+          [[p["name"],p["provider"],_he(p["type"]),_money(p["reported_total"]),_date(p["statement_date"]),_he(p["verification"])]
            for p in doc["pension_products"]])
     section("נכסי הון")
     table(["נכס","סוג","שווי ידוע ₪","מועד נתונים","אימות"],
-          [[a["name"],_he(a["category"]),_money(a["value"]),a["value_date"],_he(a["verification"])]
+          [[a["name"],_he(a["category"]),_money(a["value"]),_date(a["value_date"]),_he(a["verification"])]
            for a in doc["capital_assets"]])
     section("הכנסות והוצאות מדווחות (ללא תחזית)")
     table(["סוג","תיאור","סכום ₪","תדירות","אימות"],
@@ -211,7 +224,7 @@ def render_pdf(doc: dict) -> bytes:
         if events:
             section("פעולות הון ופיצויים מתוכננות - לא תשלומים בפועל")
             table(["מקור", "מועד מתוכנן", "סכום תכנוני", "מצב"], [
-                [row["source_kind"], row["event_date"] or "מועד חסר",
+                [row["source_kind"], _date(row["event_date"]),
                  _money(row["hypothetical_amount_ils"]), row["state"]]
                 for row in events
             ])

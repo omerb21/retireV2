@@ -133,6 +133,16 @@ def main() -> None:
             submit.press("Enter")
             expect(page.get_by_text("הקצאה לנכס הוני מתוכננת", exact=False).first).to_be_visible()
             capture(page, "06-scenario-b-capital-decision.png")
+            # The same source may also be planned for capitalization, but
+            # capitalization must never be represented as a capital asset.
+            target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
+            target.click()
+            page.get_by_label("יעד ההמרה").select_option("capitalization_planned")
+            page.get_by_label("סכום להמרה").fill("20.00")
+            page.get_by_label("תאריך ביצוע מתוכנן").fill("21/01/2027")
+            page.get_by_role("button", name="שמור המרה בחלופה").click()
+            expect(page.get_by_text("היוון מתוכנן", exact=False).first).to_be_visible()
+
 
             scenarios = page.request.get(BASE + f"/api/clients/{client_id}/scenario-drafts")
             assert scenarios.ok, scenarios.text()
@@ -143,16 +153,19 @@ def main() -> None:
                 "חלופה ב - הון": "2030-01-02",
             }, saved
             assert sorted((s["name"], len(s["decisions"])) for s in saved) == [
-                ("חלופה א - קצבה", 1), ("חלופה ב - הון", 1),
+                ("חלופה א - קצבה", 1), ("חלופה ב - הון", 2),
             ], saved
             first = next(s for s in saved if s["name"].startswith("חלופה א"))
             second = next(s for s in saved if s["name"].startswith("חלופה ב"))
             assert first["decisions"][0]["action"] == "pension"
             assert first["decisions"][0]["amount"] == "60.00"
             assert first["decisions"][0]["effective_date"] == "2026-12-15"
-            assert second["decisions"][0]["action"] == "capital_asset"
-            assert second["decisions"][0]["amount"] == "30.00"
-            assert second["decisions"][0]["effective_date"] == "2027-01-20"
+            assert {d["action"] for d in second["decisions"]} == {"capital_asset", "capitalization_planned"}
+            capital = next(d for d in second["decisions"] if d["action"] == "capital_asset")
+            capitalization = next(d for d in second["decisions"] if d["action"] == "capitalization_planned")
+            assert capitalization["amount"] == "20.00" and capitalization["effective_date"] == "2027-01-21"
+            assert capital["amount"] == "30.00"
+            assert capital["effective_date"] == "2027-01-20"
 
             page.reload(wait_until="networkidle")
             expect(page.get_by_role("heading", name="תכנון תרחישים")).to_be_visible()

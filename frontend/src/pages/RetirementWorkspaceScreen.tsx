@@ -637,6 +637,22 @@ export function RetirementWorkspaceScreen() {
       </section>}
       {step === "portfolio" && <section aria-label="טבלת התיק הפנסיוני">
         <h1>התיק הפנסיוני</h1>
+        {(() => {
+          const summary = (location.state as {importSummary?: {
+            fileCount?: number; productCount?: number; exceptionFiles?: string[];
+          }} | null)?.importSummary;
+          if (!summary || !Number.isSafeInteger(summary.fileCount)
+              || !Number.isSafeInteger(summary.productCount)
+              || !Array.isArray(summary.exceptionFiles)) return null;
+          return <div role="status" className="professional-workspace__boundary">
+            <p>התקבלה תוצאת קליטה: {summary.fileCount} קבצים, {summary.productCount} מוצרים.</p>
+            {summary.exceptionFiles.length > 0 && <p role="alert">
+              בקבצים הבאים קיימים פרטים שלא מופו באופן מלא, ויש לבדוק אותם מול המקור:
+              {" "}{summary.exceptionFiles.join(", ")}.
+            </p>}
+            <p>נתוני המקור הם עובדתיים. הצלחת הקליטה אינה אישור לתכנון או לביצוע.</p>
+          </div>;
+        })()}
         <p className="professional-workspace__sub">טבלת עבודה אחת: בחירת רכיבים, בדיקת התאמות ותיקון נתוני אמת.</p>
         <p className="professional-workspace__boundary">
           <strong>מצב נתוני אמת.</strong> תיקון יתרה או סיווג משנה את הנתון העובד לאחר שמירה מפורשת.

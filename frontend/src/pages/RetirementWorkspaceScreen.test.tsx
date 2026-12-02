@@ -211,7 +211,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "מגדר" }), { target: { value: "male" } });
     fireEvent.click(screen.getByRole("button", { name: "שמירת פרטי תיק" }));
     await waitFor(() => expect(updateClientCase).toHaveBeenCalledWith(1, expect.objectContaining({
-      gender: "זכר", id_number: "000000001"
+      gender: "male", id_number: "000000001"
     })));
     expect(await screen.findByText("פרטי תיק הפרישה נשמרו.")).toBeInTheDocument();
   });

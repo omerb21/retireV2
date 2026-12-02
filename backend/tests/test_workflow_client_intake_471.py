@@ -89,3 +89,24 @@ def test_invalid_file_does_not_create_partial_client(engine):
                     Client.id_number == "222333444")) == 0
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+def test_existing_id_with_conflicting_identity_is_blocked_before_import(engine):
+    factory = sessionmaker(bind=engine)
+    def override():
+        with factory() as db:
+            yield db
+    app.dependency_overrides[get_db] = override
+    try:
+        with TestClient(app) as api:
+            # 123456789 belongs to the existing fixture client named "בדיקה".
+            # A contradictory name must never be silently assigned to that file.
+            raw = with_person(source(layers=layer("2", "1", "42.00")), number="123456789")
+            response = api.post("/api/clients/intake-import",
+                files={"files": ("mismatched.xml", raw, "application/xml")})
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"]["code"] == "EXISTING_CLIENT_IDENTITY_CONFLICT"
+            with factory() as db:
+                assert db.scalar(select(func.count()).select_from(PensionProduct).where(
+                    PensionProduct.client_id == 1)) == 0
+    finally:
+        app.dependency_overrides.pop(get_db, None)

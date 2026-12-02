@@ -58,7 +58,7 @@ export function M12DraftReportPanel({ clientId }: Props) {
     ? pensionDomain.result as Record<string, unknown> : null;
   const pensionGross = pensionDomain?.state === "NONBINDING_GROSS"
     && typeof pensionResult?.monthly_pension_gross_total_ils === "string"
-    && /^\\d+(?:\\.\\d+)?$/.test(pensionResult.monthly_pension_gross_total_ils)
+    && /^[0-9]+(?:[.][0-9]+)?$/.test(pensionResult.monthly_pension_gross_total_ils)
     ? pensionResult.monthly_pension_gross_total_ils : null;
   const receipts = financial?.hypothetical_withdrawal_simulation?.dated_planning_receipts ?? [];
   return <section aria-label="טיוטת תוכנית פרישה" className="m12-draft-control">

@@ -109,6 +109,7 @@ def main() -> None:
             expect(page.get_by_text("קצבה מתוכננת", exact=False).first).to_be_visible()
             capture(page, "05-scenario-a-saved-decision.png")
 
+            page.get_by_text("יצירת חלופה חדשה", exact=True).click()
             page.get_by_label("שם חלופה חדשה").fill("חלופה ב - הון")
             page.get_by_role("button", name="צור ושמור חלופה").click()
             expect(page.get_by_role("button", name=re.compile("חלופה ב - הון"))).to_be_visible()

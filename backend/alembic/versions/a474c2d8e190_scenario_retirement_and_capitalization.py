@@ -16,6 +16,9 @@ depends_on = None
 
 def upgrade():
     op.add_column("scenario_drafts", sa.Column("retirement_date", sa.Date(), nullable=True))
+    op.alter_column("scenario_draft_decisions", "action",
+                    existing_type=sa.String(length=16), type_=sa.String(length=32),
+                    existing_nullable=False)
     op.drop_constraint("ck_scenario_draft_decision_action",
                        "scenario_draft_decisions", type_="check")
     op.create_check_constraint("ck_scenario_draft_decision_action",
@@ -34,4 +37,7 @@ def downgrade():
                        "scenario_draft_decisions", type_="check")
     op.create_check_constraint("ck_scenario_draft_decision_action",
                                "scenario_draft_decisions", "action IN ('pension','capital_asset')")
+    op.alter_column("scenario_draft_decisions", "action",
+                    existing_type=sa.String(length=32), type_=sa.String(length=16),
+                    existing_nullable=False)
     op.drop_column("scenario_drafts", "retirement_date")

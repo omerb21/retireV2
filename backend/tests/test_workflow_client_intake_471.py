@@ -133,3 +133,97 @@ def test_wrapped_header_identity_is_supported_but_account_identity_is_rejected()
         assert error.code == "CLIENT_IDENTITY_NOT_UNIQUE"
 
 
+
+
+def namespaced(xml: bytes, namespace="urn:clearinghouse:holdings") -> bytes:
+    """A default XML namespace applies to all unprefixed descendants."""
+    assert xml.startswith(b"<Root>")
+    return xml.replace(b"<Root>", f'<Root xmlns="{namespace}">'.encode(), 1)
+
+
+def test_496_namespaced_person_in_header_is_resolved_like_product_tags():
+    raw = with_person(source(account="A", layers=layer("2", "1", "150.00")))
+    namespaced_raw = namespaced(raw)
+    identity = extract_client_identity([("holds-A.xml", namespaced_raw)])
+    assert identity == {
+        "id_number": "111222333", "full_name": "לקוח סינתטי",
+        "birth_date": __import__("datetime").date(1960, 1, 2),
+    }
+    # A prefixed namespace is semantically identical to the default namespace.
+    from xml.etree import ElementTree as ET
+    tree = ET.fromstring(namespaced_raw)
+    ET.register_namespace("hold", "urn:clearinghouse:holdings")
+    prefixed = ET.tostring(tree, encoding="utf-8")
+    assert extract_client_identity([("holds-prefixed.xml", prefixed)]) == identity
+
+
+def test_496_five_namespaced_files_create_one_client_and_five_products(engine):
+    factory = sessionmaker(bind=engine)
+    def override():
+        with factory() as db:
+            yield db
+    app = FastAPI()
+    app.include_router(client_router)
+    app.dependency_overrides[get_db] = override
+    try:
+        with TestClient(app) as api:
+            batch = [
+                ("files", (f"holding-{i}.xml",
+                           namespaced(with_person(source(account=f"CASE-{i}", layers=layer("2", "1", "150.00")))),
+                           "application/xml"))
+                for i in range(5)
+            ]
+            first = api.post("/api/clients/intake-import", files=batch)
+            assert first.status_code == 200, first.text
+            data = first.json()
+            assert data["created"] is True
+            assert data["import"]["file_count"] == 5
+            assert data["import"]["product_count"] == 5
+            client_id = data["client"]["client_id"]
+            again = api.post("/api/clients/intake-import", files=batch)
+            assert again.status_code == 200, again.text
+            assert again.json()["created"] is False
+            assert again.json()["client"]["client_id"] == client_id
+            with factory() as db:
+                assert db.scalar(select(func.count()).select_from(Client).where(
+                    Client.id_number == "111222333")) == 1
+                assert db.scalar(select(func.count()).select_from(PensionProduct).where(
+                    PensionProduct.client_id == client_id)) == 5
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_496_namespaced_mixed_clients_fail_before_creating_any_client(engine):
+    factory = sessionmaker(bind=engine)
+    def override():
+        with factory() as db:
+            yield db
+    app = FastAPI()
+    app.include_router(client_router)
+    app.dependency_overrides[get_db] = override
+    try:
+        with TestClient(app) as api:
+            one = namespaced(with_person(source(account="ONE"), number="111222333"))
+            other = namespaced(with_person(source(account="TWO"), number="444555666"))
+            response = api.post("/api/clients/intake-import", files=[
+                ("files", ("one.xml", one, "application/xml")),
+                ("files", ("two.xml", other, "application/xml")),
+            ])
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"]["code"] == "CROSS_FILE_CLIENT_IDENTITY_CONFLICT"
+            with factory() as db:
+                assert db.scalar(select(func.count()).select_from(Client).where(
+                    Client.id_number.in_(["111222333", "444555666"]))) == 0
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_496_namespaced_identity_inside_account_is_not_customer_authority():
+    raw = source(account="ONLY").replace(
+        b"<Account>", b"<Account><YeshutLakoach>"
+        b"<MISPAR-ZIHUY-LAKOACH>111222333</MISPAR-ZIHUY-LAKOACH>"
+        b"<SHEM-PRATI>Test</SHEM-PRATI><SHEM-MISHPACHA>Person</SHEM-MISHPACHA>"
+        b"</YeshutLakoach>", 1)
+    with __import__("pytest").raises(PensionProductError) as exc:
+        extract_client_identity([("account.xml", namespaced(raw))])
+    assert exc.value.code == "CLIENT_IDENTITY_NOT_UNIQUE"

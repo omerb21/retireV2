@@ -1,8 +1,24 @@
 import { apiFetch, buildApiUrl } from "./apiBase";
 
 export interface M12ScenarioDecision {
+  decision_id?: string;
+  source_product_id?: string;
+  source_component_id?: string;
   component: string; action: string; declared_amount: string;
   effective_date: string; validation_state: string; qualified_calculation: false;
+}
+export interface M12SeveranceChoice {
+  source_kind: "grant" | "pension_component";
+  source_id: string;
+  choice: string;
+  planned_amount_ils: string | null;
+  planned_date: string | null;
+  state: string;
+}
+export interface M12ScenarioAssumption {
+  title: string;
+  value: string;
+  rationale: string;
 }
 export interface M12Draft {
   document_kind: "M12_FIRST_STAGE_DRAFT";
@@ -18,7 +34,10 @@ export interface M12Draft {
     amount_basis: string; verification: string}>;
   expenses: Array<{name: string; amount: string; frequency: string; verification: string}>;
   scenarios: Array<{scenario_id: string; name: string; version: number; status: string;
-    preferred: boolean; decisions: M12ScenarioDecision[]}>;
+    preferred: boolean; retirement_date?: string | null;
+    decisions: M12ScenarioDecision[];
+    severance_planning_decisions?: M12SeveranceChoice[];
+    scenario_specific_assumptions?: M12ScenarioAssumption[]}>;
   preferred: {name: string; version_at_selection: number;
     rationale: string; saved_at: string | null; outdated: boolean} | null;
   assumptions: Array<{title: string; value: string; rationale: string}>;

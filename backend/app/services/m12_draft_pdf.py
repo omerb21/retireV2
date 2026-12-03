@@ -116,6 +116,13 @@ def render_pdf(doc: dict) -> bytes:
           [[p["name"],p["provider"],_he(p["type"]),(_money(p["reported_total"]) if p.get("reported_total") is not None
               else "לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה."),_date(p["statement_date"]),_he(p["verification"])]
            for p in doc["pension_products"]])
+    component_rows = [
+        [p["name"], _he(c["component"]), _money(c["balance"])]
+        for p in doc["pension_products"] for c in p.get("components", [])
+    ]
+    if component_rows:
+        section("יתרות רכיבים מדווחות - ללא חישוב יתרה מצרפית")
+        table(["מוצר", "רכיב", "יתרת רכיב ₪"], component_rows)
     section("נכסי הון")
     table(["נכס","סוג","שווי ידוע ₪","מועד נתונים","אימות"],
           [[a["name"],_he(a["category"]),_money(a["value"]),_date(a["value_date"]),_he(a["verification"])]

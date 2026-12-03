@@ -27,7 +27,8 @@ export interface M12Draft {
     employment_status: string | null; planned_retirement_date: string | null;
     planned_retirement_age: number | null };
   pension_products: Array<{name: string; type: string; provider: string | null;
-    reported_total: string | null; statement_date: string | null; verification: string}>;
+    reported_total: string | null; statement_date: string | null; verification: string;
+    components?: Array<{component: string; balance: string}>}>;
   capital_assets: Array<{name: string; category: string; value: string | null;
     value_date: string | null; verification: string}>;
   incomes: Array<{name: string; amount: string; frequency: string;

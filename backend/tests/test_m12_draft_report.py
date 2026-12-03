@@ -170,6 +170,12 @@ def test_491_case9_report_includes_all_plans_without_inventing_receipts(monkeypa
     assert draft["cashflow_results"] is None
     assert "unified_financial_results" not in draft
 
+    draft["pension_products"] = [{
+        "name": "מוצר בדיקה", "type": "provident_fund",
+        "provider": None, "reported_total": None,
+        "statement_date": None, "verification": "unverified",
+        "components": [{"component": "תגמולי_עובד_אחרי_2000", "balance": "100.00"}],
+    }]
     pdf_text = []
     original_p = pdf._p
     def capture(value, *args, **kwargs):
@@ -181,7 +187,8 @@ def test_491_case9_report_includes_all_plans_without_inventing_receipts(monkeypa
     assert result.startswith(b"%PDF") and len(result) > 1200
     for expected in ("30.00 ₪", "20.00 ₪", "40.00 ₪", "04/02/2027",
                      "היוון מתוכנן", "רגישות", "2.5%",
-                     "לא חושב תקבול מהיוון", "דרוש אימות"):
+                     "לא חושב תקבול מהיוון", "דרוש אימות",
+                     "לא נמסרה יתרה כוללת", "100.00 ₪"):
         assert expected in combined, expected
     assert combined.count("2.5%") == 1
     db.commit.assert_not_called()

@@ -126,7 +126,7 @@ export function M12DraftReportPanel({ clientId }: Props) {
           <table><thead><tr><th>מוצר</th><th>גוף מנהל</th><th>סוג</th><th>יתרה מדווחת</th><th>תאריך</th><th>סטטוס</th></tr></thead>
             <tbody>{current.pension_products.length ? current.pension_products.map((p, i) =>
               <tr key={i}><td>{p.name}</td><td>{cell(p.provider)}</td><td>{heLabel(p.type)}</td>
-                <td>{amount(p.reported_total)}</td><td>{date(p.statement_date)}</td><td>{heLabel(p.verification)}</td></tr>) :
+                <td>{p.reported_total == null ? "לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה." : amount(p.reported_total)}</td><td>{date(p.statement_date)}</td><td>{heLabel(p.verification)}</td></tr>) :
               <tr><td colSpan={6}>{missing}</td></tr>}</tbody></table>
         </section>
         <section><h2>נכסי הון</h2>
@@ -155,12 +155,31 @@ export function M12DraftReportPanel({ clientId }: Props) {
         <section><h2>חלופות והחלטות תכנון</h2>
           {current.scenarios.length ? current.scenarios.map((s,i)=><section key={i}>
             <h3>{s.name}{s.preferred ? " (מועדפת)" : ""} - גרסה {s.version}</h3>
-            {s.status !== "draft" && <p className="m12-warning">סטטוס חלופה: {heLabel(s.status)}</p>}
+            {s.retirement_date && <p>מועד פרישה בחלופה: {date(s.retirement_date)}</p>}
+             {s.status !== "draft" && <p className="m12-warning">סטטוס חלופה: {heLabel(s.status)}</p>}
             <table><thead><tr><th>רכיב</th><th>פעולה</th><th>סכום הצהרה</th><th>מועד</th><th>מצב אימות</th></tr></thead>
               <tbody>{s.decisions.length ? s.decisions.map((d,j)=><tr key={j}>
                 <td>{portfolioComponentLabel(d.component)}</td><td>{action(d.action)}</td><td>{amount(d.declared_amount)}</td>
-                <td>{date(d.effective_date)}</td><td>{heLabel(d.validation_state)} - לא תוצאת חישוב</td>
+                <td>{date(d.effective_date)}</td><td>{heLabel(d.validation_state)} - לא תוצאת חישוב{d.validation_state === "needs_revalidation" ? " - החלטה טעונה בדיקה מחדש" : ""}</td>
               </tr>) : <tr><td colSpan={5}>לא תועדו החלטות בחלופה.</td></tr>}</tbody></table>
+            {s.decisions.some(d => d.action === "capitalization_planned") &&
+              <p>היוון מתוכנן הוא החלטת תכנון בלבד. לא חושב תקבול מהיוון.</p>}
+            {!!s.severance_planning_decisions?.length && <>
+              <h4>החלטות פיצויים והמשכיות - ללא חישוב תקבול</h4>
+              <table><thead><tr><th>סוג מקור</th><th>מזהה מקור</th><th>החלטה</th>
+                <th>סכום מתוכנן</th><th>מועד</th><th>מצב</th></tr></thead>
+                <tbody>{s.severance_planning_decisions.map((c,j) => <tr key={j}>
+                  <td>{heLabel(c.source_kind)}</td><td>{c.source_id}</td>
+                  <td>{heLabel(c.choice)}</td><td>{amount(c.planned_amount_ils)}</td>
+                  <td>{date(c.planned_date)}</td>
+                  <td>{heLabel(c.state)}{c.state !== "DRAFT_ONLY" ? " - דרוש אימות" : ""}</td>
+                </tr>)}</tbody></table>
+            </>}
+            {!!s.scenario_specific_assumptions?.length && <>
+              <h4>הנחות ייחודיות לחלופה</h4>
+              <ul>{s.scenario_specific_assumptions.map((a,j) =>
+                <li key={j}>{a.title}: {a.value}{a.rationale ? ` (נימוק: ${a.rationale})` : ""}</li>)}</ul>
+            </>}
           </section>) : <p>{missing}</p>}
         </section>
         <section><h2>השוואת חלופות לפי החלטות שמורות</h2>
@@ -176,9 +195,9 @@ export function M12DraftReportPanel({ clientId }: Props) {
             </tr>)}</tbody>
           </table>
         </section>
-        <section><h2>הנחות מקצועיות</h2>
+        <section><h2>הנחות כלליות של המתכנן</h2>
           {current.assumptions.length ? <ul>{current.assumptions.map((a,i)=>
-            <li key={i}>{a.title}: {a.value}. {a.rationale}</li>)}</ul> : <p>{missing}</p>}
+            <li key={i}>{a.title}: {a.value}. {a.rationale}</li>)}</ul> : <p>לא תועדו הנחות כלליות. הנחות ייחודיות מוצגות בכל חלופה בנפרד.</p>}
         </section>
         <section><h2>מידע חסר</h2>
           {current.missing_information.length ? <ul>{current.missing_information.map((a,i)=>

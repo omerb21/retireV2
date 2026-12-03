@@ -3,6 +3,7 @@ import { apiFetch, buildApiUrl } from "./apiBase";
 export interface M12ScenarioDecision {
   decision_id?: string;
   source_product_id?: string;
+  source_product_name?: string | null;
   source_component_id?: string;
   component: string; action: string; declared_amount: string;
   effective_date: string; validation_state: string; qualified_calculation: false;

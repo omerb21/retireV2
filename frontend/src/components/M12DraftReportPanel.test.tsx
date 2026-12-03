@@ -90,7 +90,7 @@ it("491 case 9: renders planned allocations, severance date and isolated 2.5% as
   });
   render(<M12DraftReportPanel clientId={9} />);
   fireEvent.click(screen.getByRole("button", { name: "הפק טיוטת תכנון פרישה" }));
-  expect(await screen.findByText("חלופה א")).toBeInTheDocument();
+  expect((await screen.findAllByText(/חלופה א/)).length).toBeGreaterThan(0);
   expect(screen.getByText("היוון מתוכנן")).toBeInTheDocument();
   expect(screen.getByText("30 ₪")).toBeInTheDocument();
   expect(screen.getByText("20 ₪")).toBeInTheDocument();

@@ -217,6 +217,7 @@ def build(db: Session, client_id: int) -> dict:
     scenarios = list(db.scalars(select(ScenarioDraft).where(
         ScenarioDraft.client_id == client_id, ScenarioDraft.status != "archived"
     ).order_by(ScenarioDraft.created_at, ScenarioDraft.scenario_id)))
+    product_names = {p.product_id: p.product_name for p in products}
     # Reuse canonical scenario readers: they resolve current source staleness,
     # and expose saved severance choices even when no payment was calculated.
     decisions_by_scenario = {}
@@ -226,6 +227,7 @@ def build(db: Session, client_id: int) -> dict:
         decisions_by_scenario[scenario.scenario_id] = [{
             "decision_id": item["decision_id"],
             "source_product_id": item["source_product_id"],
+            "source_product_name": product_names.get(item["source_product_id"]),
             "source_component_id": item["source_component_id"],
             "component": item["component_code"],
             "action": item["action"],

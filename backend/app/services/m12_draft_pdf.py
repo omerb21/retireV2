@@ -125,7 +125,7 @@ def render_pdf(doc: dict) -> bytes:
     section("מוצרים פנסיוניים - נתוני מקור")
     table(["מוצר","גוף מנהל","סוג","יתרה מדווחת ₪","מועד נתונים","אימות"],
           [[p["name"],p["provider"],_he(p["type"]),(_money(p["reported_total"]) if p.get("reported_total") is not None
-              else "לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה."),_date(p["statement_date"]),_he(p["verification"])]
+              else ("לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה." if p.get("components") else "לא נמסרה יתרה כוללת.")),_date(p["statement_date"]),_he(p["verification"])]
            for p in doc["pension_products"]])
     component_rows = [
         [p["name"], _he(c["component"]), _money(c["balance"])]
@@ -153,8 +153,8 @@ def render_pdf(doc: dict) -> bytes:
         story.append(_p(scenario["name"]+(" (מועדפת)" if scenario["preferred"] else "")
                         +(" - מחייבת אימות" if scenario["status"]=="needs_revalidation" else "")))
         story.append(_p("מועד פרישה בחלופה: " + (_date(scenario.get("retirement_date")) if scenario.get("retirement_date") else "טרם נקבע")))
-        table(["רכיב","החלטה","סכום שהוזן ₪","מועד","מצב"],
-              [[_he(d["component"]),_he(d["action"]),
+        table(["מוצר / מקור", "רכיב","החלטה","סכום שהוזן ₪","מועד","מצב"],
+              [[d.get("source_product_name") or d.get("source_product_id"),_he(d["component"]),_he(d["action"]),
                 _money(d["declared_amount"]),_date(d["effective_date"]),
                 _he(d["validation_state"]) + (" - דרוש אימות" if d["validation_state"] == "needs_revalidation" else "")] for d in scenario["decisions"]])
         choices = scenario.get("severance_planning_decisions", [])

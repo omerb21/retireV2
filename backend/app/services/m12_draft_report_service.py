@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.models.client import Client
-from app.models.pension_product import PensionProduct
+from app.models.pension_product import PensionProduct, PensionProductComponent
 from app.models.retirement_facts import CapitalAsset, RecurringIncome, RecurringExpense, PlannerAssumption
 from app.models.missing_data_item import MissingDataItem
 from app.models.scenario_draft import ScenarioDraft
@@ -189,6 +189,16 @@ def build(db: Session, client_id: int) -> dict:
         raise DraftError("CLIENT_NOT_FOUND", 404)
     products = list(db.scalars(select(PensionProduct).where(PensionProduct.client_id == client_id)
                                .order_by(PensionProduct.product_name, PensionProduct.product_id)))
+    components_by_product = {p.product_id: [] for p in products}
+    if products:
+        components = db.scalars(select(PensionProductComponent).where(
+            PensionProductComponent.product_id.in_(components_by_product)
+        ).order_by(PensionProductComponent.product_id, PensionProductComponent.component_code))
+        for component in components:
+            components_by_product[component.product_id].append({
+                "component": component.component_code,
+                "balance": _value(component.balance),
+            })
     assets = list(db.scalars(select(CapitalAsset).where(
         CapitalAsset.client_id == client_id, CapitalAsset.lifecycle_status == "current"
     ).order_by(CapitalAsset.id)))
@@ -265,6 +275,7 @@ def build(db: Session, client_id: int) -> dict:
             "name": p.product_name, "type": p.product_type,
             "provider": p.provider_name,
             "reported_total": _value(p.reported_product_total),
+            "components": components_by_product[p.product_id],
             "statement_date": _value(p.statement_date),
             "verification": "דיווח מקור, אינו אישור חישוב",
         } for p in products],

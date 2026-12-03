@@ -289,9 +289,14 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
             root = ET.fromstring(raw)
         except ET.ParseError as error:
             raise PensionProductError("INVALID_IDENTITY_XML", "מבנה XML אינו תקין", 422) from error
-        # Accepted synthetic clearinghouse fixtures may wrap the customer
-        # entity in a header container. Search that one explicit entity, but
-        # never borrow identity fields from any product or account subtree.
+        # Apply the same namespace normalization as the existing product importer.
+        # Namespaced clearinghouse tags otherwise disappear from the identity
+        # search even though the products in the very same XML are recognized.
+        for node in root.iter():
+            node.tag = node.tag.rsplit("}", 1)[-1]
+        # Accepted clearinghouse fixtures may wrap the customer entity in a
+        # header container. Never borrow identity fields from account/product
+        # or employer entities; ambiguous identities must fail closed.
         parents = {child: parent for parent in root.iter() for child in parent}
         def outside_product(node):
             current = node

@@ -128,6 +128,14 @@ export function M12DraftReportPanel({ clientId }: Props) {
               <tr key={i}><td>{p.name}</td><td>{cell(p.provider)}</td><td>{heLabel(p.type)}</td>
                 <td>{p.reported_total == null ? "לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה." : amount(p.reported_total)}</td><td>{date(p.statement_date)}</td><td>{heLabel(p.verification)}</td></tr>) :
               <tr><td colSpan={6}>{missing}</td></tr>}</tbody></table>
+          {current.pension_products.some(p => (p.components?.length ?? 0) > 0) &&
+            <><h3>יתרות רכיבים מדווחות, ללא סיכום כפול</h3>
+              <table><thead><tr><th>מוצר</th><th>רכיב</th><th>יתרה מדווחת</th></tr></thead>
+                <tbody>{current.pension_products.flatMap((p,i) => (p.components ?? []).map((c,j) =>
+                  <tr key={`${i}:${j}`}><td>{p.name}</td>
+                    <td>{portfolioComponentLabel(c.component)}</td><td>{amount(c.balance)}</td></tr>))}</tbody>
+              </table>
+            </>}
         </section>
         <section><h2>נכסי הון</h2>
           <table><thead><tr><th>נכס</th><th>סוג</th><th>שווי מדווח</th><th>תאריך</th><th>אימות</th></tr></thead>

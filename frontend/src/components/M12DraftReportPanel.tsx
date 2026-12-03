@@ -126,7 +126,7 @@ export function M12DraftReportPanel({ clientId }: Props) {
           <table><thead><tr><th>מוצר</th><th>גוף מנהל</th><th>סוג</th><th>יתרה מדווחת</th><th>תאריך</th><th>סטטוס</th></tr></thead>
             <tbody>{current.pension_products.length ? current.pension_products.map((p, i) =>
               <tr key={i}><td>{p.name}</td><td>{cell(p.provider)}</td><td>{heLabel(p.type)}</td>
-                <td>{p.reported_total == null ? "לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה." : amount(p.reported_total)}</td><td>{date(p.statement_date)}</td><td>{heLabel(p.verification)}</td></tr>) :
+                <td>{p.reported_total == null ? ((p.components?.length ?? 0) > 0 ? "לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה." : "לא נמסרה יתרה כוללת.") : amount(p.reported_total)}</td><td>{date(p.statement_date)}</td><td>{heLabel(p.verification)}</td></tr>) :
               <tr><td colSpan={6}>{missing}</td></tr>}</tbody></table>
           {current.pension_products.some(p => (p.components?.length ?? 0) > 0) &&
             <><h3>יתרות רכיבים מדווחות, ללא סיכום כפול</h3>
@@ -165,11 +165,11 @@ export function M12DraftReportPanel({ clientId }: Props) {
             <h3>{s.name}{s.preferred ? " (מועדפת)" : ""} - גרסה {s.version}</h3>
             {s.retirement_date && <p>מועד פרישה בחלופה: {date(s.retirement_date)}</p>}
              {s.status !== "draft" && <p className="m12-warning">סטטוס חלופה: {heLabel(s.status)}</p>}
-            <table><thead><tr><th>רכיב</th><th>פעולה</th><th>סכום הצהרה</th><th>מועד</th><th>מצב אימות</th></tr></thead>
+            <table><thead><tr><th>מוצר / מקור</th><th>רכיב</th><th>פעולה</th><th>סכום הצהרה</th><th>מועד</th><th>מצב אימות</th></tr></thead>
               <tbody>{s.decisions.length ? s.decisions.map((d,j)=><tr key={j}>
-                <td>{portfolioComponentLabel(d.component)}</td><td>{action(d.action)}</td><td>{amount(d.declared_amount)}</td>
+                <td>{d.source_product_name ?? d.source_product_id ?? missing}</td><td>{portfolioComponentLabel(d.component)}</td><td>{action(d.action)}</td><td>{amount(d.declared_amount)}</td>
                 <td>{date(d.effective_date)}</td><td>{heLabel(d.validation_state)} - לא תוצאת חישוב{d.validation_state === "needs_revalidation" ? " - החלטה טעונה בדיקה מחדש" : ""}</td>
-              </tr>) : <tr><td colSpan={5}>לא תועדו החלטות בחלופה.</td></tr>}</tbody></table>
+              </tr>) : <tr><td colSpan={6}>לא תועדו החלטות בחלופה.</td></tr>}</tbody></table>
             {s.decisions.some(d => d.action === "capitalization_planned") &&
               <p>היוון מתוכנן הוא החלטת תכנון בלבד. לא חושב תקבול מהיוון.</p>}
             {!!s.severance_planning_decisions?.length && <>

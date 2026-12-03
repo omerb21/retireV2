@@ -227,3 +227,67 @@ def test_496_namespaced_identity_inside_account_is_not_customer_authority():
     with __import__("pytest").raises(PensionProductError) as exc:
         extract_client_identity([("account.xml", namespaced(raw))])
     assert exc.value.code == "CLIENT_IDENTITY_NOT_UNIQUE"
+
+
+def basic_entity(xml: bytes) -> bytes:
+    """Known public clearinghouse customer block and explicit field aliases."""
+    return (xml
+        .replace(b"<YeshutLakoach>", b"<YeshutLakoachMeidaBsisi>")
+        .replace(b"</YeshutLakoach>", b"</YeshutLakoachMeidaBsisi>")
+        .replace(b"MISPAR-ZIHUY-LAKOACH", b"MISPAR-MEZAHE-LAKOACH")
+        .replace(b"SHEM-PRATI", b"SHEM-PRATI-LAKOACH")
+        .replace(b"SHEM-MISHPACHA", b"SHEM-MISHPACHA-LAKOACH")
+    )
+
+
+def test_496_public_clearinghouse_basic_customer_entity_aliases():
+    xml = basic_entity(namespaced(with_person(source(account="REAL-SHAPE"))))
+    identity = extract_client_identity([("basic-entity.xml", xml)])
+    assert identity["id_number"] == "111222333"
+    assert identity["full_name"] == "לקוח סינתטי"
+
+
+def test_496_five_basic_customer_entity_files_intake_idempotency(engine):
+    factory = sessionmaker(bind=engine)
+    def override():
+        with factory() as db:
+            yield db
+    app = FastAPI()
+    app.include_router(client_router)
+    app.dependency_overrides[get_db] = override
+    try:
+        with TestClient(app) as api:
+            batch = [
+                ("files", (f"holding-basic-{i}.xml",
+                           basic_entity(namespaced(with_person(
+                               source(account=f"BASIC-{i}", layers=layer("2", "1", "150.00"))))),
+                           "application/xml"))
+                for i in range(5)
+            ]
+            result = api.post("/api/clients/intake-import", files=batch)
+            assert result.status_code == 200, result.text
+            assert result.json()["created"] is True
+            assert result.json()["import"]["product_count"] == 5
+            result2 = api.post("/api/clients/intake-import", files=batch)
+            assert result2.status_code == 200, result2.text
+            assert result2.json()["created"] is False
+            with factory() as db:
+                assert db.scalar(select(func.count()).select_from(Client).where(
+                    Client.id_number == "111222333")) == 1
+                assert db.scalar(select(func.count()).select_from(PensionProduct).where(
+                    PensionProduct.client_id == result.json()["client"]["client_id"])) == 5
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_496_basic_customer_does_not_take_identity_from_employer_or_account():
+    xml = basic_entity(namespaced(with_person(source(account="A"))))
+    xml = xml.replace(b"</YeshutLakoachMeidaBsisi>",
+        b"</YeshutLakoachMeidaBsisi><YeshutLakoachMeidaBsisi>"
+        b"<MISPAR-MEZAHE-LAKOACH>444555666</MISPAR-MEZAHE-LAKOACH>"
+        b"<SHEM-PRATI-LAKOACH>Second</SHEM-PRATI-LAKOACH>"
+        b"<SHEM-MISHPACHA-LAKOACH>Person</SHEM-MISHPACHA-LAKOACH>"
+        b"</YeshutLakoachMeidaBsisi>", 1)
+    with __import__("pytest").raises(PensionProductError) as exc:
+        extract_client_identity([("ambiguous.xml", xml)])
+    assert exc.value.code == "CLIENT_IDENTITY_NOT_UNIQUE"

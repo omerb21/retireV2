@@ -49,7 +49,7 @@ jobs:
       - name: Check Alembic migration dependency graph
         run: python -m alembic heads
         working-directory: backend
-      - run: python -m pytest -q tests/test_workflow_client_intake_471.py tests/test_workflow_474_contract.py tests/test_workflow_475_assumptions.py
+      - run: python -m pytest -q tests/test_workflow_client_intake_471.py tests/test_workflow_474_contract.py tests/test_workflow_475_assumptions.py tests/test_m12_draft_report.py
         working-directory: backend
 
   unified-pg16:

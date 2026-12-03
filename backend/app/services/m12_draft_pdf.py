@@ -113,7 +113,8 @@ def render_pdf(doc: dict) -> bytes:
           [[client["name"],_he(client.get("employment_status")),retirement]])
     section("מוצרים פנסיוניים - נתוני מקור")
     table(["מוצר","גוף מנהל","סוג","יתרה מדווחת ₪","מועד נתונים","אימות"],
-          [[p["name"],p["provider"],_he(p["type"]),_money(p["reported_total"]),_date(p["statement_date"]),_he(p["verification"])]
+          [[p["name"],p["provider"],_he(p["type"]),(_money(p["reported_total"]) if p.get("reported_total") is not None
+              else "לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה."),_date(p["statement_date"]),_he(p["verification"])]
            for p in doc["pension_products"]])
     section("נכסי הון")
     table(["נכס","סוג","שווי ידוע ₪","מועד נתונים","אימות"],
@@ -137,7 +138,18 @@ def render_pdf(doc: dict) -> bytes:
         table(["רכיב","החלטה","סכום שהוזן ₪","מועד","מצב"],
               [[_he(d["component"]),_he(d["action"]),
                 _money(d["declared_amount"]),_date(d["effective_date"]),
-                _he(d["validation_state"])] for d in scenario["decisions"]])
+                _he(d["validation_state"]) + (" - דרוש אימות" if d["validation_state"] == "needs_revalidation" else "")] for d in scenario["decisions"]])
+        choices = scenario.get("severance_planning_decisions", [])
+        if choices:
+            story.append(_p("החלטות פיצויים והמשכיות - תכנון בלבד, ללא חישוב תקבול", 10))
+            table(["סוג מקור", "מזהה מקור", "החלטה", "סכום מתוכנן ₪", "מועד", "מצב"], [
+                [_he(c["source_kind"]), c["source_id"], _he(c["choice"]),
+                 _money(c.get("planned_amount_ils")), _date(c.get("planned_date")),
+                 _he(c.get("state")) + (" - דרוש אימות" if c.get("state") != "DRAFT_ONLY" else "")]
+                for c in choices
+            ])
+        if any(d["action"] == "capitalization_planned" for d in scenario["decisions"]):
+            story.append(_p("היוון מתוכנן הוא החלטת תכנון בלבד. לא חושב תקבול מהיוון.", 9))
         for assumption in scenario.get("scenario_specific_assumptions", []):
             story.append(_p("הנחה ייחודית: " + assumption["title"] + " - " + assumption["value"]
                             + " (נימוק: " + assumption["rationale"] + ")"))
@@ -243,9 +255,9 @@ def render_pdf(doc: dict) -> bytes:
                 for row in events
             ])
         story.append(_p("זהו נספח תכנוני. אינו מהווה אישור מוסדי, אישור רשות המסים או תוכנית סופית."))
-    section("הנחות המתכנן")
+    section("הנחות כלליות של המתכנן (הנחות ייחודיות מוצגות בכל חלופה)")
     for a in doc["assumptions"]: story.append(_p(a["title"]+": "+a["value"]))
-    if not doc["assumptions"]: story.append(_p("לא תועדו הנחות."))
+    if not doc["assumptions"]: story.append(_p("לא תועדו הנחות כלליות."))
     section("מידע חסר")
     for m in doc["missing_information"]: story.append(_p(m["label"]+" - "+_he(m["status"])))
     if not doc["missing_information"]: story.append(_p("לא נרשם מידע חסר; אין בכך אישור לשלמות התיק."))

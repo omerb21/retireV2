@@ -10,8 +10,10 @@ from app.models.client import Client
 from app.models.pension_product import PensionProduct
 from app.models.retirement_facts import CapitalAsset, RecurringIncome, RecurringExpense, PlannerAssumption
 from app.models.missing_data_item import MissingDataItem
-from app.models.scenario_draft import ScenarioDraft, ScenarioDraftDecision
+from app.models.scenario_draft import ScenarioDraft
 from app.models.m11_preferred_scenario import M11PreferredScenarioRevision
+from app.services.scenario_draft_service import read as read_scenario
+from app.services.scenario_severance_planning_service import read_choices as read_severance_choices
 from app.services.scenario_draft_service import DraftError
 from app.services.scenario_specific_assumptions_service import _previous as _scenario_assumptions
 
@@ -205,20 +207,26 @@ def build(db: Session, client_id: int) -> dict:
     scenarios = list(db.scalars(select(ScenarioDraft).where(
         ScenarioDraft.client_id == client_id, ScenarioDraft.status != "archived"
     ).order_by(ScenarioDraft.created_at, ScenarioDraft.scenario_id)))
-    scenario_ids = [row.scenario_id for row in scenarios]
-    decisions = list(db.scalars(select(ScenarioDraftDecision).where(
-        ScenarioDraftDecision.scenario_id.in_(scenario_ids)
-    ))) if scenario_ids else []
-    decisions_by_scenario = {sid: [] for sid in scenario_ids}
-    for decision in decisions:
-        decisions_by_scenario[decision.scenario_id].append({
-            "component": decision.component_code,
-            "action": decision.action,
-            "declared_amount": _value(decision.amount),
-            "effective_date": _value(decision.effective_date),
-            "validation_state": decision.validation_state,
+    # Reuse canonical scenario readers: they resolve current source staleness,
+    # and expose saved severance choices even when no payment was calculated.
+    decisions_by_scenario = {}
+    severance_by_scenario = {}
+    for scenario in scenarios:
+        canonical = read_scenario(db, client_id, scenario.scenario_id)
+        decisions_by_scenario[scenario.scenario_id] = [{
+            "decision_id": item["decision_id"],
+            "source_product_id": item["source_product_id"],
+            "source_component_id": item["source_component_id"],
+            "component": item["component_code"],
+            "action": item["action"],
+            "declared_amount": item["amount"],
+            "effective_date": item["effective_date"],
+            "validation_state": item["validation_state"],
             "qualified_calculation": False,
-        })
+        } for item in canonical["decisions"]]
+        severance_by_scenario[scenario.scenario_id] = read_severance_choices(
+            db, client_id, scenario.scenario_id,
+        )["choices"]
     history = db.scalar(select(M11PreferredScenarioRevision).where(
         M11PreferredScenarioRevision.client_id == client_id
     ).order_by(M11PreferredScenarioRevision.revision.desc()).limit(1))
@@ -240,7 +248,7 @@ def build(db: Session, client_id: int) -> dict:
     for scenario in scenarios:
         if scenario.status == "needs_revalidation":
             warnings.append("חלופה '" + scenario.name + "' דורשת אימות מחדש.")
-        if any(d["validation_state"] != "unverified" for d in decisions_by_scenario[scenario.scenario_id]):
+        if any(d["validation_state"] == "needs_revalidation" for d in decisions_by_scenario[scenario.scenario_id]):
             warnings.append("קיימות החלטות בחלופות שדורשות בדיקה מחדש.")
     return {
         "document_kind": "M12_FIRST_STAGE_DRAFT",
@@ -281,6 +289,7 @@ def build(db: Session, client_id: int) -> dict:
             "retirement_date": _value(s.retirement_date),
             "preferred": bool(history and history.scenario_id == s.scenario_id),
             "scenario_specific_assumptions": _scenario_assumptions(db, s.scenario_id),
+            "severance_planning_decisions": severance_by_scenario[s.scenario_id],
             "decisions": sorted(decisions_by_scenario[s.scenario_id],
                                 key=lambda d: (d["component"], d["effective_date"], d["action"])),
         } for s in scenarios],

@@ -305,23 +305,29 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
                 if current.tag in ACCOUNT_TAGS or current.tag == "Mutzar":
                     return False
             return True
-        people = [node for node in root.iter("YeshutLakoach")
-                  if outside_product(node)]
+        people = [
+            node for node in root.iter()
+            if node.tag in {"YeshutLakoach", "YeshutLakoachMeidaBsisi"}
+            and outside_product(node)
+        ]
         if len(people) != 1:
             raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
                                       "לא נמצאה ישות לקוח יחידה ומזוהה בקובץ. יש לפתוח תיק ידנית.", 422)
         person = people[0]
-        def one(tag):
-            values = {node.text.strip() for node in person.findall("./" + tag)
-                      if node.text and node.text.strip()}
+        def one(*tags):
+            # Only fields directly owned by the explicitly selected customer
+            # block. Do not borrow identities from employers, insured persons
+            # in account trees or arbitrary descendants.
+            values = {node.text.strip() for node in person
+                      if node.tag in tags and node.text and node.text.strip()}
             if len(values) > 1:
                 raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
                                           "נתוני הזהות בקובץ אינם חד-משמעיים", 422)
             return next(iter(values), None)
-        id_number = one("MISPAR-ZIHUY-LAKOACH")
-        first = one("SHEM-PRATI")
-        last = one("SHEM-MISHPACHA")
-        dob = one("TAARICH-LEIDA")
+        id_number = one("MISPAR-ZIHUY-LAKOACH", "MISPAR-MEZAHE-LAKOACH")
+        first = one("SHEM-PRATI", "SHEM-PRATI-LAKOACH")
+        last = one("SHEM-MISHPACHA", "SHEM-MISHPACHA-LAKOACH")
+        dob = one("TAARICH-LEIDA", "TAARICH-LEIDA-LAKOACH")
         if not id_number or not id_number.isascii() or not id_number.isdigit() or len(id_number) != 9 or not first or not last:
             raise PensionProductError("CLIENT_IDENTITY_INCOMPLETE",
                                       "לא קיימים פרטי זיהוי מלאים ואמינים לפתיחת תיק מהקובץ", 422)

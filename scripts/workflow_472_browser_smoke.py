@@ -69,10 +69,10 @@ def main() -> None:
         page.on("pageerror", lambda err: errors.append(str(err)))
         try:
             page.goto(BASE + "/clients/new", wait_until="networkidle")
-            expect(page.get_by_role("heading", name="פתיחת תיק לקוח")).to_be_visible()
+            expect(page.get_by_role("heading", name="פתיחת תיק חדש")).to_be_visible()
             capture(page, "01-intake-form.png")
 
-            page.get_by_label("קובצי מסלקה (XML)").set_input_files({
+            page.get_by_label("בחר קובצי מסלקה").set_input_files({
                 "name": "synthetic-472.xml", "mimeType": "application/xml", "buffer": XML,
             })
             page.get_by_role("button", name="פתח תיק וקלוט את המוצרים").click()
@@ -99,9 +99,9 @@ def main() -> None:
             page.get_by_label("שם חלופה חדשה").fill("חלופה א - קצבה")
             page.get_by_role("button", name="צור ושמור חלופה").click()
             expect(page.get_by_role("button", name=re.compile("חלופה א - קצבה"))).to_be_visible()
-            page.get_by_label("מועד פרישה בחלופה").fill("2027-01-02")
+            page.get_by_label("מועד פרישה בחלופה").fill("02/01/2027")
             page.get_by_role("button", name="שמור מועד פרישה בחלופה").click()
-            expect(page.get_by_label("מועד פרישה בחלופה")).to_have_value("2027-01-02")
+            expect(page.get_by_label("מועד פרישה בחלופה")).to_have_value("02/01/2027")
             capture(page, "04-scenario-source-matrix.png")
 
             target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
@@ -122,9 +122,9 @@ def main() -> None:
             page.get_by_label("שם חלופה חדשה").fill("חלופה ב - הון")
             page.get_by_role("button", name="צור ושמור חלופה").click()
             expect(page.get_by_role("button", name=re.compile("חלופה ב - הון"))).to_be_visible()
-            page.get_by_label("מועד פרישה בחלופה").fill("2030-01-02")
+            page.get_by_label("מועד פרישה בחלופה").fill("02/01/2030")
             page.get_by_role("button", name="שמור מועד פרישה בחלופה").click()
-            expect(page.get_by_label("מועד פרישה בחלופה")).to_have_value("2030-01-02")
+            expect(page.get_by_label("מועד פרישה בחלופה")).to_have_value("02/01/2030")
             target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
             expect(target).to_be_enabled()
             target.evaluate("element => element.click()")
@@ -149,7 +149,7 @@ def main() -> None:
             page.get_by_label("תאריך ביצוע מתוכנן").fill("21/01/2027")
             page.get_by_role("button", name="שמור המרה בחלופה").click()
             expect(page.locator(".scenario-conversion__saved strong").filter(has_text="היוון מתוכנן").first).to_be_visible()
-            page.get_by_role("button", name="תכנון פיצויים מרכיב זה").first.click()
+            page.get_by_role("button", name="תכנן פיצויים").first.click()
             expect(page.get_by_label("החלטות פיצויים מתוך טבלת המוצרים")).to_be_visible()
             page.get_by_label("החלטה בחלופה").select_option("PLANNED_WITHDRAWAL")
             page.get_by_label("סכום משיכה מתוכנן").fill("40.00")

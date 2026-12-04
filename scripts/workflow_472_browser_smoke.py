@@ -104,6 +104,20 @@ def main() -> None:
             page.get_by_role("button", name="שמור מועד פרישה בחלופה").click()
             expect(page.get_by_label("מועד פרישה בחלופה")).to_have_value("02/01/2027")
             capture(page, "04-scenario-source-matrix.png")
+            # C-04: actual RTL scroll and pointer action in the 11th column.
+            last = page.get_by_role("button", name=re.compile(
+                "בחר יתרת תגמולי מעביד אחרי 2008"))
+            page.get_by_role("group", name="ניווט אופקי בטבלת התכנון").get_by_role(
+                "button", name="גלול שמאלה").click()
+            last.scroll_into_view_if_needed()
+            expect(last).to_be_in_viewport()
+            last.click()
+            expect(last).to_have_attribute("aria-pressed", "true")
+            page.get_by_label("סכום להמרה").fill("10.00")
+            page.get_by_label("תאריך ביצוע מתוכנן").fill("05/05/2031")
+            page.get_by_role("button", name="שמור המרה בחלופה").click()
+            capture(page, "04b-furthest-component-rtl.png")
+
 
             target = page.get_by_role("button", name=re.compile("בחר יתרת תגמולי עובד עד 2000"))
             expect(target).to_be_visible()

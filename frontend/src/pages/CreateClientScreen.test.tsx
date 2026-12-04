@@ -163,7 +163,7 @@ describe("CreateClientScreen", () => {
       <Route path="/clients/:clientId/workspace" element={<div>תיק פרישה מאוחד</div>} />
     </Routes></MemoryRouter>);
     const xml = new File(["<Root />"], "source.xml", { type: "application/xml" });
-    fireEvent.change(screen.getByLabelText("קובצי מסלקה (XML)"), { target: { files: [xml] } });
+    fireEvent.change(screen.getByLabelText("בחר קובצי מסלקה"), { target: { files: [xml] } });
     fireEvent.click(screen.getByRole("button", { name: "פתח תיק וקלוט את המוצרים" }));
     expect(await screen.findByText("תיק פרישה מאוחד")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -182,7 +182,7 @@ describe("CreateClientScreen", () => {
       <Route path="/clients/new" element={<CreateClientScreen />} />
     </Routes></MemoryRouter>);
     const xml = new File(["<Root />"], "unknown.xml", { type: "application/xml" });
-    fireEvent.change(screen.getByLabelText("קובצי מסלקה (XML)"), { target: { files: [xml] } });
+    fireEvent.change(screen.getByLabelText("בחר קובצי מסלקה"), { target: { files: [xml] } });
     fireEvent.click(screen.getByRole("button", { name: "פתח תיק וקלוט את המוצרים" }));
     expect(await screen.findByText("לא נמצאה ישות לקוח יחידה")).toBeInTheDocument();
     expect(screen.getByText("פתיחה ידנית")).toBeInTheDocument();
@@ -199,6 +199,6 @@ describe("CreateClientScreen", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole("link", { name: "ביטול וחזרה לרשימה" })).toHaveAttribute("href", "/clients");
+    expect(screen.getByRole("link", { name: "חזרה לרשימת הלקוחות" })).toHaveAttribute("href", "/clients");
   });
 });

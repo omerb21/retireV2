@@ -946,3 +946,26 @@ export function updateRetirementTimingWorkIntention(
     }
   );
 }
+
+
+export interface ClearinghouseFieldConflict {
+  field_id: string;
+  label: string;
+  status: "open" | "resolved";
+  reported: Array<{ value: string; files: string[] }>;
+}
+
+export function getClearinghouseFieldConflicts(clientId: number): Promise<{ conflicts: ClearinghouseFieldConflict[] }> {
+  return requestJson<{ conflicts: ClearinghouseFieldConflict[] }>(
+    `/clients/${clientId}/clearinghouse-conflicts`, { method: "GET" }
+  );
+}
+
+export function verifyClearinghouseFieldConflict(
+  clientId: number, fieldId: string, value: string
+): Promise<{ conflicts: ClearinghouseFieldConflict[] }> {
+  return requestJson<{ conflicts: ClearinghouseFieldConflict[] }>(
+    `/clients/${clientId}/clearinghouse-conflicts/${encodeURIComponent(fieldId)}/verify`,
+    { method: "POST", body: JSON.stringify({ value }) }
+  );
+}

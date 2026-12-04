@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.missing_data_item import MissingDataItem
+from app.services.pension_product_import_service import _personal_comparison_value
 
 FIELDS = {
     "birth_date": "תאריך לידה",
@@ -61,7 +62,8 @@ def store_source_conflicts(db: Session, client_id: int, identity: dict) -> None:
         combined = _read(row)
         for item in incoming:
             combined.setdefault(item["value"], set()).update(item["files"])
-        if row is None and len(combined) < 2:
+        real_values = {_personal_comparison_value(field, value) for value in combined}
+        if row is None and len(real_values) < 2:
             continue
         encoded = json.dumps(
             {value: sorted(sources) for value, sources in sorted(combined.items())},
@@ -81,8 +83,11 @@ def store_source_conflicts(db: Session, client_id: int, identity: dict) -> None:
             ))
         else:
             row.notes = encoded
-            # A resolved field stays verified; reimports never erase its
-            # explicit planner decision or silently re-open it.
+            # Resolve only legacy format-only false alarms. A professional
+            # verification must never be overwritten or reopened by intake.
+            if row.missing_status == "open" and len(real_values) < 2:
+                row.missing_status = "resolved"
+                row.advisory_status = "resolved"
 
 
 def list_source_conflicts(db: Session, client_id: int) -> list[dict]:

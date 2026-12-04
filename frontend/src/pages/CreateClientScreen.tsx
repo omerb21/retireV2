@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import "./ClientListScreen.css";
 
 import { ApiTransportError, createClient, importClientFromClearinghouse } from "../api/clientsApi";
 
@@ -105,14 +106,15 @@ export function CreateClientScreen() {
   }
 
   return (
-    <section>
-      <h2>פתיחת תיק לקוח</h2>
-      <details open>
+    <section dir="rtl" className="client-create">
+      <header className="client-create__header"><h2>פתיחת תיק חדש</h2><Link to="/clients">חזרה לרשימת הלקוחות</Link></header>
+      <div className="client-create__options"><details open className="client-create__option">
+        <summary>פתיחת תיק מקובצי מסלקה</summary>
         <summary>פתיחת תיק מקובץ מסלקה</summary>
         <p>הקבצים ייבדקו לפני יצירת תיק. אם הזהות אינה חד-משמעית, לא ייווצר תיק ולא תיקלט יתרה.</p>
         <form onSubmit={handleImport}>
-          <label>קובצי מסלקה (XML)
-            <input type="file" accept=".xml,.dat" multiple disabled={isSubmitting}
+          <label>בחירת קובצי מסלקה (XML)
+            <input type="file" accept=".xml,.dat" multiple disabled={isSubmitting} aria-label="בחר קובצי מסלקה"
               onChange={event => setFiles(Array.from(event.target.files ?? []))}/>
           </label>
           <p>{files.length ? `נבחרו ${files.length} קבצים` : "לא נבחרו קבצים"}</p>
@@ -120,10 +122,8 @@ export function CreateClientScreen() {
         </form>
         {importMessage && <p role="alert">{importMessage}</p>}
       </details>
+      <section className="client-create__option" aria-label="פתיחה ידנית">
       <h3>פתיחה ידנית</h3>
-      <p>
-        <Link to="/clients">ביטול וחזרה לרשימה</Link>
-      </p>
       <form onSubmit={handleSubmit}>
         <p>
           <label htmlFor="fullName">
@@ -162,6 +162,7 @@ export function CreateClientScreen() {
           </button>
         </p>
       </form>
+      </section></div>
     </section>
   );
 }

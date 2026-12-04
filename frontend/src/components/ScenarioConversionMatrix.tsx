@@ -24,8 +24,12 @@ interface Props {
   onEditDecision?: (decision: ScenarioDraft["decisions"][number]) => void;
   onRemoveDecision?: (decisionId: string) => void;
 }
+const displayAmount = (cents: bigint) => {
+  const [integer, fraction] = planMoney(cents).split(".");
+  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + fraction;
+};
 const display = (value: string | null | undefined) =>
-  value == null ? "לא דווח" : (planCents(value) === null ? "נתון לא תקין" : planMoney(planCents(value)!));
+  value == null ? "לא דווח" : (planCents(value) === null ? "נתון לא תקין" : displayAmount(planCents(value)!));
 
 /** Portfolio-shaped planning only; conversion always remains in the scenario draft. */
 export function ScenarioConversionMatrix({
@@ -210,12 +214,12 @@ export function ScenarioConversionMatrix({
                   disabled={unable || cell.available === null || cell.available <= 0n}
                   aria-pressed={chosen.includes(cell.key)}
                   aria-label={`בחר יתרת ${cell.label} בתוכנית ${product.product_name}`}
-                  title={cell.blocked ?? `פנוי להקצאה: ${planMoney(cell.available ?? 0n)} ₪`}
+                  title={cell.blocked ?? `פנוי להקצאה: ${displayAmount(cell.available ?? 0n)} ₪`}
                   className={"professional-workspace__cell" + (chosen.includes(cell.key) ? " is-selected" : "")}
                   onClick={() => chooseOne(cell)}>
-                  <bdi>{planMoney(cell.balance)}</bdi>
-                  <small>הוקצה: {planMoney(cell.allocated)} ₪</small>
-                  {cell.available !== null && <small>נשאר במוצר (יתרה לא מוקצית): {planMoney(cell.available)} ₪</small>}
+                  <bdi>{displayAmount(cell.balance)}</bdi>
+                  <small>הוקצה: {displayAmount(cell.allocated)} ₪</small>
+                  {cell.available !== null && <small>נשאר במוצר (יתרה לא מוקצית): {displayAmount(cell.available)} ₪</small>}
                   {cell.blocked && <small>{cell.blocked}</small>}
                 </button>}
               {cell.balance !== null && cell.balance > 0n && PORTFOLIO_COMPONENT_COLUMNS.slice(0, 5).some(([code]) => code === cell.code) && cell.componentId &&
@@ -225,7 +229,7 @@ export function ScenarioConversionMatrix({
               {scenario.decisions.filter(d => d.source_component_id === cell.componentId).map(decision =>
                 <div key={decision.decision_id} className="scenario-conversion__saved">
                   <strong>{decision.action === "pension" ? "קצבה מתוכננת" : decision.action === "capitalization_planned" ? "היוון מתוכנן" : "הקצאה לנכס הוני מתוכננת"}</strong>
-                  <span> {planCents(decision.amount) === null ? "נתון סכום לא תקין" : planMoney(planCents(decision.amount)!)} ₪, {formatIsoDate(decision.effective_date)}</span>
+                  <span> {planCents(decision.amount) === null ? "נתון סכום לא תקין" : displayAmount(planCents(decision.amount)!)} ₪, {formatIsoDate(decision.effective_date)}</span>
                   {decision.validation_state === "needs_revalidation" && <small>נדרשת בדיקה מחדש</small>}
                   {onEditDecision && <button type="button" disabled={unable} onClick={() => onEditDecision(decision)}>ערוך החלטה</button>}
                   {onRemoveDecision && <button type="button" disabled={unable} onClick={() => onRemoveDecision(decision.decision_id)}>מחק החלטה</button>}
@@ -258,7 +262,7 @@ export function ScenarioConversionMatrix({
     <form className="scenario-conversion__plan" onSubmit={event => void save(event)}>
       <div>
         <strong>{chosen.length ? `${scope} - ${chosen.length} רכיבים` : "בחר מה להמיר בטבלה"}</strong>
-        <p>{chosen.length ? `יתרה פנויה נבחרת: ${planMoney(total)} ₪` : "בחירה אינה משנה את התיק. השמירה מוסיפה החלטות תכנון בלבד."}</p>
+        <p>{chosen.length ? `יתרה פנויה נבחרת: ${displayAmount(total)} ₪` : "בחירה אינה משנה את התיק. השמירה מוסיפה החלטות תכנון בלבד."}</p>
       </div>
       <label>יעד ההמרה
         <select value={target} disabled={unable} onChange={event =>
@@ -299,7 +303,7 @@ export function ScenarioConversionMatrix({
             <th>סכום להמרה (₪)</th><th>תאריך ביצוע מתוכנן</th></tr></thead>
           <tbody>{selectedCells.map(cell => <tr key={cell.key}>
             <th scope="row">{cell.productName}</th>
-            <td>{cell.label}</td><td>{planMoney(cell.available ?? 0n)}</td>
+            <td>{cell.label}</td><td>{displayAmount(cell.available ?? 0n)}</td>
             <td><input inputMode="decimal" disabled={unable}
               aria-label={`סכום ${cell.label} ${cell.productName}`}
               value={rowAmounts[cell.key] ?? planMoney(cell.available ?? 0n)}

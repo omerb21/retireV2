@@ -952,7 +952,7 @@ export interface ClearinghouseFieldConflict {
   field_id: string;
   label: string;
   status: "open" | "resolved";
-  reported: Array<{ value: string; files: string[] }>;
+  reported: Array<{ value: string; files: string[]; providers?: string[] }>;
 }
 
 export function getClearinghouseFieldConflicts(clientId: number): Promise<{ conflicts: ClearinghouseFieldConflict[] }> {

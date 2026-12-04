@@ -931,13 +931,13 @@ export function RetirementWorkspaceScreen() {
       </section>}
       {step === "results" && <section>
         <h1>תוצאות והשוואה</h1>
-        <M12DraftReportPanel key={clientId} clientId={clientId} />
         <ScenarioDraftPanel clientId={clientId} products={products} view="results"
           retirementAge={client.m01_case?.planned_retirement_age ?? null}
           preferredScenarioId={chosenScenarioId}
           onScenarioSelected={scenarioId => {
             if (activeClient.current === clientId) setScenarioChoice({ clientId, scenarioId });
           }} />
+        <M12DraftReportPanel key={clientId} clientId={clientId} />
       </section>}
     </div>
   </main>;

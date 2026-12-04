@@ -374,3 +374,39 @@ def test_507_redemption_only_preserves_legacy_fallback_and_provenance():
     assert detail["selected_basis"] == "redemption_value"
     assert detail["accumulated_savings"] is None
     assert detail["redemption_value"] == "100.00"
+
+
+def test_507_six_file_twelve_account_source_batch_without_inventing_balances():
+    """All real-batch structural account counts, wholly synthetic source data."""
+    import xml.etree.ElementTree as ET
+
+    def compose(index, count):
+        root = ET.Element("Root")
+        ET.SubElement(root, "SHEM-YATZRAN").text = "Synthetic Provider"
+        for number in range(count):
+            account = f"fixture-F{index:02d}-A{number+1:02d}"
+            if index == 6:
+                document = xml(account=account, rows="", amount="0.00", product_type="6")
+                document = document.replace(
+                    b"<NesilutTag><YITRAT-KASPEY-TAGMULIM>0.00</YITRAT-KASPEY-TAGMULIM></NesilutTag>", b"")
+            else:
+                document = xml(account=account, amount="100.00", product_type="5")
+            sub = ET.fromstring(document)
+            root.append(next(node for node in sub if node.tag == "Mutzar"))
+        return ET.tostring(root, encoding="utf-8")
+
+    batch_files = [
+        (f"fixture-{i}.xml", compose(i, count))
+        for i, count in enumerate((2, 1, 1, 1, 6, 1), start=1)
+    ]
+    _, products, diagnostics = importer._prepare_batch(batch_files)
+    assert len(products) == 12
+    assert len(diagnostics) == 12
+    assert all(len(p["sources"]) == 1 for p in products)
+    blank = next(p for p in products
+                 if p["metadata"].account_reference == "fixture-F06-A01")
+    assert blank["metadata"].reported_product_total is None
+    assert blank["metadata"].product_type == "סוג מוצר לא ממופה"
+    assert any(d["code"] == "unmapped_product_type" for d in blank["sources"][0]["diagnostics"])
+    assert all(p["metadata"].reported_product_total == Decimal("100.00")
+               for p in products if p is not blank)

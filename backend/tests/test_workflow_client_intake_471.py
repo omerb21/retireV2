@@ -416,3 +416,127 @@ def test_499_identity_padding_keeps_israeli_leading_zeroes():
     for value in cases:
         result = extract_client_identity([("case.xml", actual_shape_xml("ONE", value))])
         assert result["id_number"] == "001234567"
+
+
+def test_505_six_distinct_birth_dates_import_all_holdings_and_persist_warning(engine):
+    """1 + 3 + 2 DOB occurrences of the same person cannot block intake."""
+    from app.models.missing_data_item import MissingDataItem
+    from app.models.client_profile import ClientProfile
+    from datetime import date as _date
+    factory = sessionmaker(bind=engine)
+    def override():
+        with factory() as db:
+            yield db
+    app = FastAPI()
+    app.include_router(client_router)
+    app.dependency_overrides[get_db] = override
+    dates = ["19600630", "19600205", "19600205", "19600205",
+             "19600101", "19600101"]
+    try:
+        with TestClient(app) as api:
+            batch = [
+                ("files", (f"statement-{i}.xml",
+                    actual_shape_xml(f"505-ACCOUNT-{i}").replace(
+                        b"<TAARICH-LEYDA>19600102</TAARICH-LEYDA>",
+                        f"<TAARICH-LEYDA>{dob}</TAARICH-LEYDA>".encode()),
+                    "application/xml"))
+                for i, dob in enumerate(dates)
+            ]
+            extracted = extract_client_identity([(item[1][0], item[1][1]) for item in batch])
+            assert extracted["id_number"] == "001234567"
+            assert extracted["birth_date"] is None
+            assert extracted["gender"] == "male"
+            assert {item["value"] for item in extracted["source_conflicts"]["birth_date"]} == {
+                "1960-06-30", "1960-02-05", "1960-01-01"
+            }
+            imported = api.post("/api/clients/intake-import", files=batch)
+            assert imported.status_code == 200, imported.text
+            body = imported.json()
+            assert body["created"] is True
+            assert body["client"]["birth_date"] is None
+            assert body["import"]["file_count"] == 6
+            assert body["import"]["product_count"] == 6
+            client_id = body["client"]["client_id"]
+            with factory() as db:
+                assert db.scalar(select(func.count()).select_from(Client).where(
+                    Client.id_number == "001234567")) == 1
+                assert db.scalar(select(func.count()).select_from(PensionProduct).where(
+                    PensionProduct.client_id == client_id)) == 6
+                profile = db.scalar(select(ClientProfile).where(ClientProfile.client_id == client_id))
+                assert profile.gender == "male"
+                assert profile.birth_date is None
+                warning = db.scalar(select(MissingDataItem).where(
+                    MissingDataItem.missing_data_item_id == f"CHC-{client_id}-birth_date"))
+                assert warning.missing_status == "open"
+
+            # New DB request simulates reopening the case after a page reload.
+            warning_response = api.get(f"/api/clients/{client_id}/clearinghouse-conflicts")
+            assert warning_response.status_code == 200
+            warnings = warning_response.json()["conflicts"]
+            birth = next(w for w in warnings if w["field_id"] == "birth_date")
+            assert birth["status"] == "open"
+            assert len(birth["reported"]) == 3
+            assert sorted(len(item["files"]) for item in birth["reported"]) == [1, 2, 3]
+            case = api.get(f"/api/clients/{client_id}")
+            assert case.status_code == 200
+            assert "birth_date" in case.json()["m01_case"]["completeness"]["conflicting_field_ids"]
+
+            # A generic save cannot silently approve a disputed date.
+            case_payload = {
+                "display_name": "אדם סינתטי", "id_number": "001234567",
+                "birth_date": "1960-02-05", "gender": "male",
+                "employment_status": None, "planned_retirement_date": None,
+                "planned_retirement_age": None,
+            }
+            blocked = api.put(f"/api/clients/{client_id}/case", json=case_payload)
+            assert blocked.status_code == 409
+
+            # Explicit planner confirmation sets the selected date.
+            confirmed = api.post(
+                f"/api/clients/{client_id}/clearinghouse-conflicts/birth_date/verify",
+                json={"value": "1960-02-05"},
+            )
+            assert confirmed.status_code == 200, confirmed.text
+            assert next(c for c in confirmed.json()["conflicts"]
+                        if c["field_id"] == "birth_date")["status"] == "resolved"
+            case = api.get(f"/api/clients/{client_id}").json()
+            assert case["birth_date"] == "1960-02-05"
+            assert "birth_date" not in case["m01_case"]["completeness"]["conflicting_field_ids"]
+
+            again = api.post("/api/clients/intake-import", files=batch)
+            assert again.status_code == 200, again.text
+            assert again.json()["created"] is False
+            with factory() as db:
+                client = db.scalar(select(Client).where(Client.client_id == client_id))
+                assert client.birth_date == _date(1960, 2, 5)
+                assert db.scalar(select(func.count()).select_from(PensionProduct).where(
+                    PensionProduct.client_id == client_id)) == 6
+            assert next(c for c in api.get(
+                f"/api/clients/{client_id}/clearinghouse-conflicts").json()["conflicts"]
+                if c["field_id"] == "birth_date")["status"] == "resolved"
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_505_later_agreement_cannot_erase_earlier_disagreement():
+    a = actual_shape_xml("ACCOUNT-1")
+    different = a.replace(b"<TAARICH-LEYDA>19600102</TAARICH-LEYDA>",
+                          b"<TAARICH-LEYDA>19600630</TAARICH-LEYDA>")
+    identity = extract_client_identity([
+        ("first.xml", a), ("second.xml", different), ("third.xml", a),
+    ])
+    assert identity["birth_date"] is None
+    assert len(identity["source_conflicts"]["birth_date"]) == 2
+    assert sorted(len(item["files"]) for item in identity["source_conflicts"]["birth_date"]) == [1, 2]
+
+
+def test_505_disputed_gender_and_contacts_are_not_customer_identity():
+    xml = actual_shape_xml("ACCOUNT-1")
+    another = actual_shape_xml("ACCOUNT-2", gender="2").replace(
+        b"<MISPAR-CELLULARI>0500000000</MISPAR-CELLULARI>",
+        b"<MISPAR-CELLULARI>0599999999</MISPAR-CELLULARI>")
+    result = extract_client_identity([("a.xml", xml), ("b.xml", another)])
+    assert result["id_number"] == "001234567"
+    assert result["gender"] is None
+    assert result["mobile"] is None
+    assert set(result["source_conflicts"]) == {"gender", "mobile"}

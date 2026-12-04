@@ -367,6 +367,11 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
             }
 
         file_identities = [person_identity(node) for node in people]
+        if any((item["id_number"], item["full_name"]) !=
+               (file_identities[0]["id_number"], file_identities[0]["full_name"])
+               for item in file_identities[1:]):
+            raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
+                                      "ישויות הלקוח בקובץ אינן תואמות", 422)
         identities.extend((filename, entry) for entry in file_identities)
 
     # Identity is established ONLY by a normalized national ID and the

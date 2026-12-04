@@ -193,13 +193,13 @@ def main() -> None:
                 "חלופה ב - הון": "2030-01-02",
             }, saved
             assert sorted((s["name"], len(s["decisions"])) for s in saved) == [
-                ("חלופה א - קצבה", 1), ("חלופה ב - הון", 2),
+                ("חלופה א - קצבה", 2), ("חלופה ב - הון", 2),
             ], saved
             first = next(s for s in saved if s["name"].startswith("חלופה א"))
             second = next(s for s in saved if s["name"].startswith("חלופה ב"))
-            assert first["decisions"][0]["action"] == "pension"
-            assert first["decisions"][0]["amount"] == "60.00"
-            assert first["decisions"][0]["effective_date"] == "2026-12-15"
+            assert all(d["action"] == "pension" for d in first["decisions"])
+            assert {d["amount"] for d in first["decisions"]} == {"10.00", "60.00"}
+            assert {d["effective_date"] for d in first["decisions"]} == {"2026-12-15", "2031-05-05"}
             assert {d["action"] for d in second["decisions"]} == {"capital_asset", "capitalization_planned"}
             capital = next(d for d in second["decisions"] if d["action"] == "capital_asset")
             capitalization = next(d for d in second["decisions"] if d["action"] == "capitalization_planned")

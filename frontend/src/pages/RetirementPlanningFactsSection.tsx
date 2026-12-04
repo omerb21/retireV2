@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 
 import {
   ApiTransportError,
+  archiveCapitalAsset, archiveRecurringIncome, archiveRecurringExpense,
   createCapitalAsset,
   createRecurringExpense,
   createRecurringIncome,
@@ -68,6 +69,7 @@ type FactSectionConfig = {
   list: (clientId: number, lifecycleStatus: LifecycleStatusFilter) => Promise<FactItem[]>;
   create: (clientId: number, payload: FactPayload) => Promise<FactItem>;
   update: (clientId: number, id: number, payload: FactPayload) => Promise<FactItem>;
+  archive?: (clientId: number, id: number, version: number) => Promise<unknown>;
 };
 
 type FormState = Record<string, string>;
@@ -256,6 +258,7 @@ function FactMaintenanceSection({ clientId, config, onFactSaved, onDirtyChange }
   const [touchedFields, setTouchedFields] = useState<Set<string>>(new Set());
   const [mutationErrorMessage, setMutationErrorMessage] = useState<string | null>(null);
   const [staleEdit, setStaleEdit] = useState(false);
+  const [archiveId, setArchiveId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [baseline, setBaseline] = useState<FactItem | null>(null);
   const isDirty = touchedFields.size > 0 || isSubmitting;
@@ -359,6 +362,22 @@ function FactMaintenanceSection({ clientId, config, onFactSaved, onDirtyChange }
     } catch (error) {
       if (isCasConflict(error)) setStaleEdit(true);
       setMutationErrorMessage(isCasConflict(error) ? CAS_CONFLICT_MESSAGE : getErrorMessage(error));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function archiveItem(item: FactItem) {
+    if (!config.archive || !item.version || isDirty || editingId !== null || isSubmitting) return;
+    setIsSubmitting(true);
+    setMutationErrorMessage(null);
+    try {
+      await config.archive(clientId, item.id, item.version);
+      setArchiveId(null);
+      onFactSaved?.();
+      await refreshList();
+    } catch (error) {
+      setMutationErrorMessage(getErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }

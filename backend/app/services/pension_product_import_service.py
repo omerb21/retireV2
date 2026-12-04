@@ -270,12 +270,11 @@ def _parse_source(raw: bytes) -> list[dict]:
 
 
 def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
-    """Strict, read-only client identity extraction for the atomic intake route.
+    """Read the explicitly scoped clearinghouse customer, not an account holder guess.
 
-    No account/product or employer node can supply a client identity. A file
-    without one explicit, uniquely identifiable person is not admitted to
-    automatic case creation; it remains eligible for normal import into an
-    already verified client.
+    Customer blocks may be in the statement header or in the direct
+    Mutzar/NetuneiMutzar metadata of the statement. Repeated identical
+    customer blocks represent one identity; conflicting blocks fail closed.
     """
     if not files:
         raise PensionProductError("EMPTY_SOURCE_BATCH", "לא נבחרו קובצי מקור", 422)
@@ -286,60 +285,105 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
         if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
             raise PensionProductError("UNSAFE_IDENTITY_XML", "הקובץ מכיל הגדרות XML שאינן נתמכות", 422)
         try:
-            root = ET.fromstring(raw)
-        except ET.ParseError as error:
+            root = ET.fromstring(raw.decode("utf-8-sig"))
+        except (UnicodeError, ET.ParseError) as error:
             raise PensionProductError("INVALID_IDENTITY_XML", "מבנה XML אינו תקין", 422) from error
-        # Apply the same namespace normalization as the existing product importer.
-        # Namespaced clearinghouse tags otherwise disappear from the identity
-        # search even though the products in the very same XML are recognized.
         for node in root.iter():
             node.tag = node.tag.rsplit("}", 1)[-1]
-        # Accepted clearinghouse fixtures may wrap the customer entity in a
-        # header container. Never borrow identity fields from account/product
-        # or employer entities; ambiguous identities must fail closed.
         parents = {child: parent for parent in root.iter() for child in parent}
-        def outside_product(node):
+
+        def customer_scope(node):
+            direct = parents.get(node)
+            # The real clearinghouse metadata is directly beneath
+            # Mimshak/.../Mutzar/NetuneiMutzar/YeshutLakoach.
+            if (direct is not None and direct.tag == "NetuneiMutzar"
+                    and parents.get(direct) is not None
+                    and parents[direct].tag == "Mutzar"):
+                return True
+            # Also retain the validated header-level customer form, never
+            # any account, employer, beneficiary or insured-party descendant.
             current = node
             while current in parents:
                 current = parents[current]
-                if current.tag in ACCOUNT_TAGS or current.tag == "Mutzar":
+                if current.tag in ACCOUNT_TAGS or current.tag in {
+                    "Mutzar", "YeshutMaasik", "Mutav", "Mavotach",
+                    "YeshutMutav", "YeshutMevutach",
+                }:
                     return False
             return True
-        people = [
-            node for node in root.iter()
-            if node.tag in {"YeshutLakoach", "YeshutLakoachMeidaBsisi"}
-            and outside_product(node)
-        ]
-        if len(people) != 1:
+
+        people = [node for node in root.iter()
+                  if node.tag in {"YeshutLakoach", "YeshutLakoachMeidaBsisi"}
+                  and customer_scope(node)]
+        if not people:
             raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
                                       "לא נמצאה ישות לקוח יחידה ומזוהה בקובץ. יש לפתוח תיק ידנית.", 422)
-        person = people[0]
-        def one(*tags):
-            # Only fields directly owned by the explicitly selected customer
-            # block. Do not borrow identities from employers, insured persons
-            # in account trees or arbitrary descendants.
-            values = {node.text.strip() for node in person
-                      if node.tag in tags and node.text and node.text.strip()}
-            if len(values) > 1:
-                raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
-                                          "נתוני הזהות בקובץ אינם חד-משמעיים", 422)
-            return next(iter(values), None)
-        id_number = one("MISPAR-ZIHUY-LAKOACH", "MISPAR-MEZAHE-LAKOACH")
-        first = one("SHEM-PRATI", "SHEM-PRATI-LAKOACH")
-        last = one("SHEM-MISHPACHA", "SHEM-MISHPACHA-LAKOACH")
-        dob = one("TAARICH-LEIDA", "TAARICH-LEIDA-LAKOACH")
-        if not id_number or not id_number.isascii() or not id_number.isdigit() or len(id_number) != 9 or not first or not last:
-            raise PensionProductError("CLIENT_IDENTITY_INCOMPLETE",
-                                      "לא קיימים פרטי זיהוי מלאים ואמינים לפתיחת תיק מהקובץ", 422)
-        birth_date = _date(dob) if dob else None
-        if birth_date is not None and birth_date > date.today():
-            raise PensionProductError("CLIENT_BIRTH_DATE_INVALID", "תאריך לידה מאוחר מהיום", 422)
-        identities.append({"id_number": id_number, "full_name": first + " " + last,
-                           "birth_date": birth_date})
-    if any(item != identities[0] for item in identities[1:]):
-        raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
-                                  "הקבצים אינם משויכים לאותו לקוח באופן חד-משמעי", 409)
-    return identities[0]
+
+        def person_identity(person):
+            def one(*tags):
+                # Preserve exact text (especially leading zeroes in ID).
+                values = {n.text.strip() for n in person
+                          if n.tag in tags and n.text and n.text.strip()}
+                if len(values) > 1:
+                    raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
+                                              "נתוני הזהות בקובץ אינם חד-משמעיים", 422)
+                return next(iter(values), None)
+            id_number = one("MISPAR-ZIHUY-LAKOACH", "MISPAR-MEZAHE-LAKOACH",
+                            "MISPAR-ZEHUT", "MISPAR-ZIHUY")
+            first = one("SHEM-PRATI", "SHEM-PRATI-LAKOACH")
+            last = one("SHEM-MISHPACHA", "SHEM-MISHPACHA-LAKOACH")
+            dob = one("TAARICH-LEIDA", "TAARICH-LEYDA", "TAARICH-LEIDA-LAKOACH")
+            if (not id_number or not id_number.isascii() or not id_number.isdigit()
+                    or len(id_number) != 9 or not first or not last):
+                raise PensionProductError("CLIENT_IDENTITY_INCOMPLETE",
+                                          "לא קיימים פרטי זיהוי מלאים ואמינים לפתיחת תיק מהקובץ", 422)
+            birth_date = _date(dob) if dob else None
+            if birth_date is not None and birth_date > date.today():
+                raise PensionProductError("CLIENT_BIRTH_DATE_INVALID", "תאריך לידה מאוחר מהיום", 422)
+            gender_code = one("MIN")
+            gender = {"1": "male", "2": "female"}.get(gender_code)
+            return {
+                "id_number": id_number, "full_name": first + " " + last,
+                "birth_date": birth_date,
+                "gender": gender,
+                "mobile": one("MISPAR-CELLULARI"),
+                "phone": one("MISPAR-TELEPHONE-KAVI"),
+                "email": one("E-MAIL"),
+                "marital_status_code": one("MATZAV-MISHPACHTI"),
+                "city": one("SHEM-YISHUV"),
+                "street": one("SHEM-RECHOV"),
+                "house_number": one("MISPAR-BAIT"),
+                "zip_code": one("MIKUD"),
+            }
+
+        file_identities = [person_identity(node) for node in people]
+        combined = dict(file_identities[0])
+        for other in file_identities[1:]:
+            if any(other[key] != combined[key] for key in ("id_number", "full_name")):
+                raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
+                                          "ישויות הלקוח בקובץ אינן תואמות", 422)
+            for key, value in other.items():
+                if key in {"id_number", "full_name"} or value is None:
+                    continue
+                if combined[key] is not None and combined[key] != value:
+                    raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
+                                              "נתוני הלקוח בקובץ סותרים זה את זה", 422)
+                combined[key] = value
+        identities.append(combined)
+
+    canonical = dict(identities[0])
+    for other in identities[1:]:
+        if any(other[key] != canonical[key] for key in ("id_number", "full_name")):
+            raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
+                                      "הקבצים אינם משויכים לאותו לקוח באופן חד-משמעי", 409)
+        for key, value in other.items():
+            if key in {"id_number", "full_name"} or value is None:
+                continue
+            if canonical[key] is not None and canonical[key] != value:
+                raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
+                                          "פרטי לקוח סותרים בין הקבצים", 409)
+            canonical[key] = value
+    return canonical
 
 
 def _prepare_batch(files: list[tuple[str, bytes]]) -> tuple[str, list[dict], list[dict]]:

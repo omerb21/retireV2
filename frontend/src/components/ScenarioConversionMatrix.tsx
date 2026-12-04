@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { PensionProduct } from "../api/pensionProductsApi";
 import type { DraftDecisionInput, ScenarioDraft } from "../api/scenarioDraftsApi";
 import { PORTFOLIO_COMPONENT_COLUMNS } from "./portfolioComponentColumns";
@@ -33,6 +33,7 @@ export function ScenarioConversionMatrix({
   onEditDecision, onRemoveDecision,
 }: Props) {
   const rows = useMemo(() => buildPlanRows(products, scenario.decisions), [products, scenario.decisions]);
+  const ledgerRef = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [severanceSource, setSeveranceSource] = useState<string | null>(null);
   const [showHistoricalGrants, setShowHistoricalGrants] = useState(false);
@@ -160,25 +161,23 @@ export function ScenarioConversionMatrix({
     <div className="scenario-conversion__heading">
       <div>
         <h3>הקצאת יתרות בחלופה</h3>
-        <p>לחץ על יתרה להמרה פרטנית, על שם התוכנית להמרת תוכנית שלמה, או על כותרת טור להמרת כל הטור.</p>
+        <p>לחץ על יתרה חיובית לתכנון רכיב, או על שם התוכנית לתכנון המרה של תוכנית שלמה.</p>
       </div>
       <span>יתרות המקור נשארות ללא שינוי</span>
     </div>
-    <div className="professional-workspace__ledger scenario-conversion__ledger"
-      role="region" tabIndex={0} aria-label="טבלת יתרות לתכנון המרות">
+    <div className="scenario-conversion__scroll-tools" role="group" aria-label="ניווט אופקי בטבלת התכנון">
+      <button type="button" onClick={() => ledgerRef.current?.scrollBy({ left: -480, behavior: "smooth" })}>גלול שמאלה</button>
+      <button type="button" onClick={() => ledgerRef.current?.scrollBy({ left: 480, behavior: "smooth" })}>גלול ימינה</button>
+      <span>11 רכיבי חשבון. אפשר גם לנווט באמצעות המקלדת בתוך הטבלה.</span>
+    </div>
+    <div ref={ledgerRef} className="professional-workspace__ledger scenario-conversion__ledger"
+      role="region" tabIndex={0} dir="rtl" aria-label="טבלת יתרות לתכנון המרות">
       <table>
         <thead><tr>
           <th scope="col">תוכנית / פוליסה</th>
           <th scope="col">גוף מנהל</th>
           <th scope="col">יתרה מדווחת</th>
-          {PORTFOLIO_COMPONENT_COLUMNS.map(([code, label]) => <th key={code} scope="col">
-            <span>{label}</span>
-            <button type="button" disabled={unable} title={`הקצה יתרות בכל התוכניות בטור ${label}`}
-              aria-label={`המר טור ${label}`}
-              onClick={() => chooseScope({ code }, `טור: ${label}`)}>
-              המר טור
-            </button>
-          </th>)}
+          {PORTFOLIO_COMPONENT_COLUMNS.map(([code, label]) => <th key={code} scope="col"><span>{label}</span></th>)}
           <th scope="col">פער</th>
         </tr></thead>
         <tbody>
@@ -208,9 +207,9 @@ export function ScenarioConversionMatrix({
                   {cell.available !== null && <small>נשאר במוצר (יתרה לא מוקצית): {planMoney(cell.available)} ₪</small>}
                   {cell.blocked && <small>{cell.blocked}</small>}
                 </button>}
-              {PORTFOLIO_COMPONENT_COLUMNS.slice(0, 5).some(([code]) => code === cell.code) && cell.componentId &&
+              {cell.balance !== null && cell.balance > 0n && PORTFOLIO_COMPONENT_COLUMNS.slice(0, 5).some(([code]) => code === cell.code) && cell.componentId &&
                 <button type="button" disabled={unable} onClick={() => setSeveranceSource(cell.componentId)}>
-                  תכנון פיצויים מרכיב זה
+                  תכנן פיצויים
                 </button>}
               {scenario.decisions.filter(d => d.source_component_id === cell.componentId).map(decision =>
                 <div key={decision.decision_id} className="scenario-conversion__saved">

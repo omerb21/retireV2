@@ -313,3 +313,64 @@ def test_batch_engine_currentization_and_identity_functions_unchanged_from_accep
         return {node.name: ast.dump(node, include_attributes=False) for node in ast.parse(text).body if isinstance(node, ast.FunctionDef)}
     for name in ("source_identity", "rewards_component", "_prepare_batch", "import_source_batch"):
         assert functions(accepted)[name] == functions(current)[name], name
+
+
+def test_507_separate_savings_and_redemption_when_row_values_differ_but_totals_agree():
+    rows = (
+        "<PerutYitrot><KOD-SUG-HAFRASHA>4</KOD-SUG-HAFRASHA>"
+        "<TOTAL-CHISACHON-MTZBR>100.00</TOTAL-CHISACHON-MTZBR>"
+        "<TOTAL-ERKEI-PIDION>200.00</TOTAL-ERKEI-PIDION></PerutYitrot>"
+        "<PerutYitrot><KOD-SUG-HAFRASHA>4</KOD-SUG-HAFRASHA>"
+        "<TOTAL-CHISACHON-MTZBR>200.00</TOTAL-CHISACHON-MTZBR>"
+        "<TOTAL-ERKEI-PIDION>100.00</TOTAL-ERKEI-PIDION></PerutYitrot>"
+    )
+    p = importer._parse_source(xml(rows=rows, amount="300.00"))[0]
+    assert p["metadata"]["reported_product_total"] == Decimal("300.00")
+    detail = next(d for d in p["diagnostics"] if d["code"] == "reported_total_sources")
+    assert detail["accumulated_savings"] == detail["redemption_value"] == "300.00"
+    assert len([d for d in p["diagnostics"] if d["code"] == "reported_total_row_difference"]) == 2
+    assert not any(d["code"] == "reported_total_mismatch" for d in p["diagnostics"])
+
+
+def test_507_account_total_mismatch_is_diagnostic_not_a_double_count():
+    row_data = row(amount="100.00").replace(
+        "<TOTAL-ERKEI-PIDION>100.00</TOTAL-ERKEI-PIDION>",
+        "<TOTAL-ERKEI-PIDION>120.00</TOTAL-ERKEI-PIDION>")
+    p = importer._parse_source(xml(rows=row_data, amount="100.00"))[0]
+    assert p["metadata"]["reported_product_total"] == Decimal("100.00")
+    discrepancy = next(d for d in p["diagnostics"] if d["code"] == "reported_total_mismatch")
+    assert discrepancy["accumulated_savings"] == "100.00"
+    assert discrepancy["redemption_value"] == "120.00"
+
+
+def test_507_conflicting_duplicate_same_tag_remains_blocked():
+    malformed = row(amount="100.00").replace(
+        "</PerutYitrot>",
+        "<TOTAL-CHISACHON-MTZBR>120.00</TOTAL-CHISACHON-MTZBR></PerutYitrot>")
+    with pytest.raises(PensionProductError) as error:
+        importer._parse_source(xml(rows=malformed, amount="100.00"))
+    assert error.value.code == "AMBIGUOUS_SOURCE_FACT"
+
+
+def test_507_missing_total_not_zero_and_unknown_product_type_diagnostic():
+    no_balance = xml(rows="", amount="0.00", product_type="6").replace(
+        b"<NesilutTag><YITRAT-KASPEY-TAGMULIM>0.00</YITRAT-KASPEY-TAGMULIM></NesilutTag>",
+        b"")
+    p = importer._parse_source(no_balance)[0]
+    assert p["metadata"]["reported_product_total"] is None
+    assert p["metadata"]["product_type"] == "6"
+    assert any(d["code"] == "unmapped_product_type" and d["value"] == "6"
+               for d in p["diagnostics"])
+    assert next(d for d in p["diagnostics"] if d["code"] == "reported_total_sources")[
+        "selected_basis"] is None
+
+
+def test_507_redemption_only_preserves_legacy_fallback_and_provenance():
+    data = row(amount="100.00").replace(
+        "<TOTAL-CHISACHON-MTZBR>100.00</TOTAL-CHISACHON-MTZBR>", "")
+    p = importer._parse_source(xml(rows=data, amount="100.00"))[0]
+    assert p["metadata"]["reported_product_total"] == Decimal("100.00")
+    detail = next(d for d in p["diagnostics"] if d["code"] == "reported_total_sources")
+    assert detail["selected_basis"] == "redemption_value"
+    assert detail["accumulated_savings"] is None
+    assert detail["redemption_value"] == "100.00"

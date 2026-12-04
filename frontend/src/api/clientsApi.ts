@@ -506,6 +506,14 @@ export function createClient(payload: ClientCreatePayload): Promise<ClientDetail
 export interface ClientClearinghouseIntakeResult {
   client: ClientDetailItem;
   created: boolean;
+  timings_ms?: {
+    server_file_read_ms?: number;
+    identity_ms?: number;
+    parse_ms?: number;
+    map_prepare_ms?: number;
+    database_phase_ms?: number;
+    server_total_ms?: number;
+  };
   import: {
     file_count: number;
     product_count: number;

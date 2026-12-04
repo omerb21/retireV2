@@ -432,6 +432,15 @@ function FactMaintenanceSection({ clientId, config, onFactSaved, onDirtyChange }
                   <button type="button" onClick={() => startEditing(item)} disabled={isSubmitting || (item as FactItem & {origin_kind?: string}).origin_kind === "canonical_component_conversion"}>
                     {config.editButton}
                   </button>
+                  {config.archive && item.lifecycle_status === "current"
+                    && (item as FactItem & {origin_kind?: string}).origin_kind !== "canonical_component_conversion"
+                    && <button type="button" disabled={isSubmitting || isDirty || editingId !== null}
+                      onClick={() => setArchiveId(item.id)}>הסר מהרשומות הפעילות</button>}
+                  {archiveId === item.id && <span role="group" aria-label="אישור הסרת רשומה">
+                    <span>הרשומה תועבר להיסטוריה ולא תימחק ממסד הנתונים.</span>
+                    <button type="button" disabled={isSubmitting} onClick={() => void archiveItem(item)}>אישור הסרה</button>
+                    <button type="button" onClick={() => setArchiveId(null)}>ביטול</button>
+                  </span>}
                 </p>
               </article>
             </li>

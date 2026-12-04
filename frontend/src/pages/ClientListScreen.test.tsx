@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -64,6 +64,25 @@ describe("ClientListScreen", () => {
     expect(screen.getByText("התיק נוצר")).toBeInTheDocument();
     expect(screen.getByText("זוהה מקצועית")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "פתיחת תיק חדש" })).toHaveAttribute("href", "/clients/new");
+  });
+
+  it("filters compact rows by name and status without changing customer identity", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(mockJsonResponse([
+      {client_id: 1, full_name: "לקוח ראשון", id_number: "001234567",
+       birth_date: "1960-01-02", file_status: "file_created",
+       professional_identification_status: "professionally_identified"},
+      {client_id: 2, full_name: "לקוח שני", id_number: "111222333",
+       birth_date: null, file_status: "draft",
+       professional_identification_status: "identification_incomplete"},
+    ])));
+    render(<MemoryRouter><ClientListScreen /></MemoryRouter>);
+    expect(await screen.findByText("לקוח ראשון")).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    fireEvent.change(screen.getByRole("searchbox", {name: "חיפוש לפי שם או מספר זהות"}),
+      {target: {value: "111222333"}});
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+    expect(screen.queryByText("לקוח ראשון")).toBeNull();
+    expect(screen.getByText("לקוח שני")).toBeInTheDocument();
   });
 
   it("shows an error instead of crashing when the client list response is not an array", async () => {

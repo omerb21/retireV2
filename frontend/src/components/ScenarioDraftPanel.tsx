@@ -430,11 +430,11 @@ export function ScenarioDraftPanel({
         {item.name}{item.status === "archived" ? " (בארכיון)" : ""}
       </button>)}
     </div>}
-    {view === "results" && <M11PreferredScenarioPanel key={clientId} clientId={clientId}
-      scenarios={visibleDrafts} onChooseScenario={selectScenario}/>}
+}
+    {view === "results" && <ScenarioOverviewComparison clientId={clientId} scenarios={visibleDrafts} retirementAge={retirementAge}/>}
     {active && <div>
       {view === "planning" && <form onSubmit={event => { event.preventDefault(); if (busy) return; setBusy(true); setError(null); void setScenarioRetirementDate(clientId, active, retirementDateInput || null).then(() => reload(active.scenario_id)).catch(cause => setError(cause instanceof Error ? cause.message : "לא ניתן לשמור מועד פרישה.")).finally(() => setBusy(false)); }}>
-        <label>מועד פרישה בחלופה <input type="date" value={retirementDateInput} onChange={event => setRetirementDateInput(event.target.value)} disabled={busy || active.status !== "draft"} /></label>
+        <label>מועד פרישה בחלופה <HebrewDateInput value={retirementDateInput} onChange={setRetirementDateInput} disabled={busy || active.status !== "draft"} /></label>
         <button type="submit" disabled={busy || active.status !== "draft" || retirementDateInput === (active.retirement_date ?? "")}>שמור מועד פרישה בחלופה</button>
         <p>מועד הפרישה נשמר לחלופה בלבד. מועד תחילת הקצבה ומועדי המשיכה מוגדרים בנפרד.</p>
       </form>}
@@ -548,8 +548,9 @@ export function ScenarioDraftPanel({
       </li>)}</ul></details>
       </>}
     </div>}
-    {view === "results" && <ScenarioOverviewComparison clientId={clientId} scenarios={visibleDrafts} retirementAge={retirementAge}/>}
     {view === "results" && stage6Enabled &&
       <ScenarioMonthlyComparisonPanel clientId={clientId} scenarios={visibleDrafts}/>}
+    {view === "results" && <M11PreferredScenarioPanel key={clientId} clientId={clientId}
+      scenarios={visibleDrafts} onChooseScenario={selectScenario}/>}
   </section>;
 }

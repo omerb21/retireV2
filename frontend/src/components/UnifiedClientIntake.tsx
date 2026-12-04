@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { HebrewDateInput } from "./HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
 import { getClientProfile, updateClientCase, updateClientProfile, getClearinghouseFieldConflicts, verifyClearinghouseFieldConflict, type ClearinghouseFieldConflict, type ClientDetailItem, type M01CaseUpdatePayload, type M01EmploymentStatus, type ClientProfileUpdatePayload } from "../api/clientsApi";
 
 type Props = { client: ClientDetailItem; onUpdated: () => Promise<void> };
@@ -60,22 +61,34 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
   function fieldWarning(fieldId: string) {
     const item = conflicts.find(entry => entry.field_id === fieldId && entry.status === "open");
     if (!item) return null;
-    return <div role="alert" className="professional-workspace__error" data-field-conflict={fieldId}>
-      <strong>סתירת מסלקה בשדה {item.label} - נדרש אימות מתכנן</strong>
-      <ul>{item.reported.map(report =>
-        <li key={report.value}>{report.value} (מקורות: {report.files.join(", ")})</li>
-      )}</ul>
-      <label>ערך נכון לאישור
-        {fieldId === "birth_date"
-          ? <input type="date" value={confirmedValues[fieldId] || ""} onChange={e => setConfirmedValues(v => ({ ...v, [fieldId]: e.target.value }))}/>
-          : fieldId === "gender"
-            ? <select value={confirmedValues[fieldId] || ""} onChange={e => setConfirmedValues(v => ({ ...v, [fieldId]: e.target.value }))}>
-                <option value="">בחר ערך לאימות</option><option value="male">זכר</option><option value="female">נקבה</option>
-              </select>
-            : <input value={confirmedValues[fieldId] || ""} onChange={e => setConfirmedValues(v => ({ ...v, [fieldId]: e.target.value }))}/>}
-      </label>
-      <button type="button" disabled={!confirmedValues[fieldId]?.trim() || !!confirming || busy}
-        onClick={() => void confirmField(fieldId)}>{confirming === fieldId ? "מאמת..." : "אישור מקצועי של הערך"}</button>
+    const blocking = fieldId === "birth_date" || fieldId === "gender";
+    const valueLabel = (value: string) => fieldId === "birth_date" ? formatIsoDate(value)
+      : fieldId === "gender" ? ({ male: "זכר", female: "נקבה" }[value] || value)
+      : value;
+    return <div role="alert" className="professional-workspace__conflict" data-field-conflict={fieldId}>
+      <div className="professional-workspace__conflict-title">
+        <strong>{item.label}: נמצאו {item.reported.length} ערכים מדווחים שונים</strong>
+        <span>{blocking ? "חוסם חישוב תלוי נתון" : "נדרש בירור, אינו חוסם חישוב"}</span>
+      </div>
+      <p>{item.reported.map(report => valueLabel(report.value)).join(" | ")}</p>
+      <details><summary>מקורות ודיווחים מפורטים</summary>
+        <ul>{item.reported.map(report =>
+          <li key={report.value}>{valueLabel(report.value)}: {report.files.join(", ")}</li>
+        )}</ul>
+      </details>
+      <div className="professional-workspace__conflict-verify">
+        <label>אימות מקצועי של הערך
+          {fieldId === "birth_date"
+            ? <HebrewDateInput value={confirmedValues[fieldId] || ""} onChange={value => setConfirmedValues(v => ({ ...v, [fieldId]: value }))}/>
+            : fieldId === "gender"
+              ? <select value={confirmedValues[fieldId] || ""} onChange={e => setConfirmedValues(v => ({ ...v, [fieldId]: e.target.value }))}>
+                  <option value="">בחר ערך</option><option value="male">זכר</option><option value="female">נקבה</option>
+                </select>
+              : <input value={confirmedValues[fieldId] || ""} onChange={e => setConfirmedValues(v => ({ ...v, [fieldId]: e.target.value }))}/>}
+        </label>
+        <button type="button" disabled={!confirmedValues[fieldId]?.trim() || !!confirming || busy}
+          onClick={() => void confirmField(fieldId)}>{confirming === fieldId ? "מאמת..." : "אשר ערך"}</button>
+      </div>
     </div>;
   }
 

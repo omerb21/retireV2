@@ -72,6 +72,7 @@ export function RetirementWorkspaceScreen() {
   const [read, setRead] = useState<ReadState>({ state: "loading" });
   const [step, setStep] = useState<Step>(() => workspaceStep(location.search));
   const [chosenComponent, setChosenComponent] = useState<{ productId: string; componentCode: string } | null>(null);
+  const ledgerScrollRef = useRef<HTMLDivElement>(null);
   const [scenarioChoice, setScenarioChoice] = useState<{ clientId: number; scenarioId: string } | null>(null);
   // Never reuse another client's scenario, including during A -> B async transitions.
   const chosenScenarioId = scenarioChoice?.clientId === clientId ? scenarioChoice.scenarioId : null;
@@ -670,10 +671,14 @@ export function RetirementWorkspaceScreen() {
           <label><input type="checkbox" checked={discrepancyOnly} disabled={draft !== null || saveState === "saving"} onChange={event => { setDiscrepancyOnly(event.target.checked); setSelection([]); }}/> הצג רק פערי התאמה</label>
           <span>{shownProducts.length} מתוך {products.length} מוצרים</span>
         </div>
-        <div className="professional-workspace__ledger" role="region" aria-label="טבלת רכיבים נגללת" tabIndex={0}>
+        <div className="scenario-conversion__scroll-tools" role="group" aria-label="ניווט אופקי בתיק הפנסיוני">
+          <button type="button" onClick={() => ledgerScrollRef.current?.scrollBy({ left: -480, behavior: "smooth" })}>גלול שמאלה</button>
+          <button type="button" onClick={() => ledgerScrollRef.current?.scrollBy({ left: 480, behavior: "smooth" })}>גלול ימינה</button>
+        </div>
+        <div ref={ledgerScrollRef} dir="rtl" className="professional-workspace__ledger" role="region" aria-label="טבלת רכיבים נגללת" tabIndex={0}>
           <table>
             <thead>
-              <tr><th scope="col">תוכנית / פוליסה</th><th scope="col">גוף מנהל</th><th scope="col">יתרה מדווחת</th><th scope="col">מצב מקור וקליטה</th>
+              <tr><th scope="col">תוכנית / פוליסה</th><th scope="col">גוף מנהל</th><th scope="col">יתרה מדווחת</th>
                 {columns.map(([code, label]) => <th key={code} scope="col" title={label}>{label}</th>)}
                 <th scope="col">פער</th>
               </tr>
@@ -685,14 +690,9 @@ export function RetirementWorkspaceScreen() {
                 )) ?? false;
                 return <tr key={product.product_id}>
                 <th scope="row"><strong>{product.product_name}</strong><small>חשבון {product.account_reference ?? "לא נמסר"}</small>
-                  {unmapped && <span role="alert">נתון מקור לא מסווג: יתרה לא ממופה לרכיב מקצועי. אפס ברכיב אינו ראיה ליתרת אפס במקור.</span>}
                 </th>
                 <td>{product.provider_name ?? "לא נמסר"}</td>
                 <td><bdi>{money(product.reported_product_total)}</bdi></td>
-                <td>{product.source_kind === "imported" ? "נקלט ממקור" : "מוצר ידני"}
-                  {product.source_history?.length ? ` · ${product.source_history.length} רשומות מקור` : " · ללא היסטוריית מקור"} 
-                  {unmapped && <strong> · נדרש בירור</strong>}
-                </td>
                 {columns.map(([code, label]) => {
                   const value = product.components[code];
                   const selected = selection.some(item => item.productId === product.product_id && item.code === code);
@@ -707,10 +707,45 @@ export function RetirementWorkspaceScreen() {
                 })}
                 <td><bdi>{money(product.reconciliation.product_discrepancy)}</bdi></td>
               </tr>})}
-              {shownProducts.length === 0 && <tr><td colSpan={columns.length + 5}>אין מוצרים התואמים לסינון.</td></tr>}
+              {shownProducts.length === 0 && <tr><td colSpan={columns.length + 4}>אין מוצרים התואמים לסינון.</td></tr>}
             </tbody>
           </table>
         </div>
+        <section className="professional-workspace__source-reconciliation" aria-label="פערי מיפוי ונתוני מקור">
+          <h2>פערי מיפוי ואבחנות מקור</h2>
+          <p>פערי מקור מוצגים גם אם יתרות הרכיבים תואמות לסך המדווח. יתרה חסרה אינה אפס.</p>
+          {products.map(product => {
+            const diagnostics = product.source_history?.flatMap(source => source.diagnostics || []) || [];
+            const unresolved = diagnostics.filter(d => d.code === "unmapped_layer"
+              || d.code === "unmapped_product_type" || d.code === "reported_total_mismatch"
+              || (d.code === "source_fact" && d.unresolved === true && d.applied !== false));
+            const missing = product.reported_product_total == null;
+            const zero = product.reported_product_total === "0.00" || product.reported_product_total === "0";
+            if (!unresolved.length && !missing && !zero) return null;
+            return <details key={product.product_id} className="professional-workspace__source-item">
+              <summary><strong>{product.product_name}</strong> (חשבון {product.account_reference ?? "לא נמסר"}) -
+                {missing ? " לא נמסרה יתרה" : zero ? " יתרה מדווחת אפס" : " יתרה מדווחת " + money(product.reported_product_total)}
+                {unresolved.length > 0 ? " | נדרשת בדיקת מיפוי" : ""}
+              </summary>
+              {missing && <p>לא קיימת יתרת חשבון מדווחת במקור. אין להסיק מכך שהיתרה אפס.</p>}
+              {zero && <p>המקור מדווח במפורש על יתרה אפס.</p>}
+              {unresolved.map((d, index) => <p key={index}>
+                {d.code === "unmapped_layer" ? "שכבת יתרה ללא סיווג מקצועי"
+                  : d.code === "unmapped_product_type" ? "סוג מוצר ללא מיפוי"
+                  : d.code === "reported_total_mismatch" ? "פער בין חיסכון מצטבר לערך פדיון"
+                  : "יתרה מדווחת שלא מופתה"}
+                {d.value != null ? ": " + String(d.value) + " ₪" : ""}
+                {d.code === "unmapped_layer" ? " | רכיב " + String(d.role ?? "לא נמסר") + ", תקופה " + String(d.period ?? "לא נמסרה") : ""}
+              </p>)}
+              {product.source_history?.length ? <details><summary>מקורות ואבחנות מפורטות</summary>
+                {product.source_history.map(source => <details key={source.checksum}>
+                  <summary>{source.filename ?? "קובץ מקור"}</summary>
+                  <pre>{JSON.stringify(source.diagnostics.filter(item => item.code !== "source_fields"), null, 2)}</pre>
+                </details>)}
+              </details> : null}
+            </details>;
+          })}
+        </section>
         <section className="professional-workspace__selection-panel" aria-label="פעולות על רכיבים שנבחרו">
           <strong>{selection.length ? selection.length + " רכיבים נבחרו" : "בחר יתרה או מספר יתרות בטבלה"}</strong>
           <p>תיקון כמה רכיבים באותו מוצר נשמר בפעולה אחת עם בקרת גרסה. שינוי הסיווג אינו המרה.</p>

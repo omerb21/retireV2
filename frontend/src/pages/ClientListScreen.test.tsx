@@ -58,9 +58,12 @@ describe("ClientListScreen", () => {
     );
 
     expect(await screen.findByText("Jane Doe")).toBeInTheDocument();
-    expect(await screen.findByText("מצב תיק: התיק נוצר")).toBeInTheDocument();
-    expect(await screen.findByText("מצב זיהוי מקצועי: זוהה מקצועית")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "יצירת לקוח" })).toHaveAttribute("href", "/clients/new");
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "מצב תיק" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "זיהוי מקצועי" })).toBeInTheDocument();
+    expect(screen.getByText("התיק נוצר")).toBeInTheDocument();
+    expect(screen.getByText("זוהה מקצועית")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "פתיחת תיק חדש" })).toHaveAttribute("href", "/clients/new");
   });
 
   it("shows an error instead of crashing when the client list response is not an array", async () => {

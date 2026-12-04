@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { ApiTransportError, type ClientListItem, getClients } from "../api/clientsApi";
 import { heLabel } from "../i18n/he";
 import { formatIsoDate } from "../utils/dateFormat";
+import "./ClientListScreen.css";
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof ApiTransportError) {

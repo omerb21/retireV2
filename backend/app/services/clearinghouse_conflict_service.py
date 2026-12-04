@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.missing_data_item import MissingDataItem
+from app.models.pension_product import PensionProduct, PensionProductSourceLink
 from app.services.pension_product_import_service import _personal_comparison_value
 
 FIELDS = {
@@ -95,6 +96,18 @@ def list_source_conflicts(db: Session, client_id: int) -> list[dict]:
         MissingDataItem.client_id == client_id,
         MissingDataItem.missing_item_type == "clearinghouse_conflict",
     )).all()
+    # Only the already imported canonical product is a trusted provider label.
+    # Never guess the institution from a filename or an identifier.
+    known_sources = db.execute(
+        select(PensionProductSourceLink.filename, PensionProduct.provider_name)
+        .join(PensionProduct, PensionProduct.product_id == PensionProductSourceLink.product_id)
+        .where(PensionProductSourceLink.client_id == client_id,
+               PensionProduct.client_id == client_id)
+    ).all()
+    institutions: dict[str, set[str]] = {}
+    for filename, provider in known_sources:
+        if provider:
+            institutions.setdefault(filename, set()).add(provider)
     result = []
     for row in rows:
         field = row.missing_data_item_id.removeprefix(f"{PREFIX}{client_id}-")
@@ -105,7 +118,9 @@ def list_source_conflicts(db: Session, client_id: int) -> list[dict]:
             "field_id": field, "label": FIELDS[field],
             "status": row.missing_status,
             "reported": [
-                {"value": value, "files": sorted(files)}
+                {"value": value, "files": sorted(files),
+                 "providers": sorted({name for filename in files
+                                      for name in institutions.get(filename, set())})}
                 for value, files in sorted(sources.items())
             ],
         })

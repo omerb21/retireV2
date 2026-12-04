@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 import json
+from time import perf_counter
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import uuid4
@@ -1582,9 +1583,12 @@ async def create_or_import_client_from_clearinghouse(
     Missing/ambiguous identity fails closed before any database mutation.
     A client may be reused only on an exact stable identity match.
     """
+    started = perf_counter()
     selected = [(file.filename or "source.xml", await file.read(26_214_401)) for file in files]
+    files_read = perf_counter()
     try:
         identity = extract_client_identity(selected)
+        identity_checked = perf_counter()
         client = db.scalar(select(Client).where(
             Client.id_number == identity["id_number"]
         ).with_for_update())
@@ -1657,6 +1661,14 @@ async def create_or_import_client_from_clearinghouse(
             "import": batch,
         }
         db.commit()
+        result["timings_ms"] = {
+            "server_file_read_ms": round((files_read - started) * 1000, 2),
+            "identity_ms": round((identity_checked - files_read) * 1000, 2),
+            "parse_ms": batch.get("timings_ms", {}).get("parse_ms"),
+            "map_prepare_ms": batch.get("timings_ms", {}).get("map_prepare_ms"),
+            "database_phase_ms": batch.get("timings_ms", {}).get("database_phase_ms"),
+            "server_total_ms": round((perf_counter() - started) * 1000, 2),
+        }
         return result
     except PensionProductError as error:
         db.rollback()

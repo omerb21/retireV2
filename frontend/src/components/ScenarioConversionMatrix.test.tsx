@@ -180,7 +180,9 @@ it("lets every component in a whole-column conversion use a different amount and
     product("p1", "Program A", { [second]: "180.00" }),
     product("p2", "Program B", { [second]: "90.00" }),
   ]} scenario={scenario} disabled={false} busy={false} onApply={onApply} />);
-  fireEvent.click(screen.getByRole("button", { name: `המר טור ${label}` }));
+  fireEvent.click(screen.getByRole("button", { name: "בחר רכיבים מרובים" }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${label} בתוכנית Program A` }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${label} בתוכנית Program B` }));
   fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), {
     target: { value: "01/01/2030" },
   });

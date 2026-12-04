@@ -158,6 +158,17 @@ def derive_completeness(client: Client, profile: ClientProfile | None) -> M01Com
     ):
         conflicts.extend(("birth_date", "planned_retirement_date"))
 
+    # The existing MissingDataItem relation is the durable source of truth
+    # for unresolved clearinghouse fields. M01 may not be marked complete,
+    # and dependent planning must not treat a disputed birth date as verified.
+    for item in client.missing_data_items:
+        if (item.missing_item_type == "clearinghouse_conflict"
+                and item.missing_status == "open"
+                and item.missing_data_item_id.startswith(f"CHC-{client.client_id}-")):
+            field_id = item.missing_data_item_id[len(f"CHC-{client.client_id}-"):]
+            if field_id in {"birth_date", "gender"}:
+                conflicts.append(field_id)
+
     return M01Completeness(
         status="complete" if not missing and not conflicts else "incomplete",
         missing_field_ids=tuple(field_id for field_id in MISSING_FIELD_ORDER if field_id in missing),

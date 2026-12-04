@@ -35,6 +35,7 @@ export function ScenarioConversionMatrix({
   const rows = useMemo(() => buildPlanRows(products, scenario.decisions), [products, scenario.decisions]);
   const ledgerRef = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [multiSelect, setMultiSelect] = useState(false);
   const [severanceSource, setSeveranceSource] = useState<string | null>(null);
   const [showHistoricalGrants, setShowHistoricalGrants] = useState(false);
   const [scope, setScope] = useState("רכיב בודד");
@@ -87,9 +88,16 @@ export function ScenarioConversionMatrix({
       setIssue(cell.blocked ?? "לא נותרה יתרה פנויה ברכיב הזה.");
       return;
     }
-    setChosen([cell.key]);
-    setScope("רכיב בודד");
-    setPartial(planMoney(cell.available));
+    if (multiSelect) {
+      setChosen(previous => previous.includes(cell.key)
+        ? previous.filter(key => key !== cell.key) : [...previous, cell.key]);
+      setScope("רכיבים נבחרים");
+      setPartial("");
+    } else {
+      setChosen([cell.key]);
+      setScope("רכיב בודד");
+      setPartial(planMoney(cell.available));
+    }
     setRowDates({});
     setRowAmounts({});
     setIssue(null);
@@ -168,6 +176,9 @@ export function ScenarioConversionMatrix({
     <div className="scenario-conversion__scroll-tools" role="group" aria-label="ניווט אופקי בטבלת התכנון">
       <button type="button" onClick={() => ledgerRef.current?.scrollBy({ left: -480, behavior: "smooth" })}>גלול שמאלה</button>
       <button type="button" onClick={() => ledgerRef.current?.scrollBy({ left: 480, behavior: "smooth" })}>גלול ימינה</button>
+      <button type="button" aria-pressed={multiSelect} onClick={() => {
+        setMultiSelect(active => !active); setChosen([]); setPartial(""); setRowDates({}); setRowAmounts({});
+      }}>{multiSelect ? "סיים בחירה מרובה" : "בחר רכיבים מרובים"}</button>
       <span>11 רכיבי חשבון. אפשר גם לנווט באמצעות המקלדת בתוך הטבלה.</span>
     </div>
     <div ref={ledgerRef} className="professional-workspace__ledger scenario-conversion__ledger"

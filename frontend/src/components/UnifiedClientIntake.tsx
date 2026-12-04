@@ -71,6 +71,8 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
         <span>{blocking ? "חוסם חישוב תלוי נתון" : "נדרש בירור, אינו חוסם חישוב"}</span>
       </div>
       <p>{item.reported.map(report => valueLabel(report.value)).join(" | ")}</p>
+      {item.reported.some(report => report.providers?.length) &&
+        <p>גופים מדווחים: {Array.from(new Set(item.reported.flatMap(report => report.providers || []))).join(", ")}</p>}
       <details><summary>מקורות ודיווחים מפורטים</summary>
         <ul>{item.reported.map(report =>
           <li key={report.value}>{valueLabel(report.value)}: {report.files.join(", ")}</li>

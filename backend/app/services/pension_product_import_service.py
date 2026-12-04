@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from time import perf_counter
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -494,7 +495,7 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
     return canonical
 
 
-def _prepare_batch(files: list[tuple[str, bytes]]) -> tuple[str, list[dict], list[dict]]:
+def _prepare_batch(files: list[tuple[str, bytes]], timings: dict | None = None) -> tuple[str, list[dict], list[dict]]:
     if not files:
         raise PensionProductError("EMPTY_SOURCE_BATCH", "יש לבחור לפחות קובץ אחד", 422)
     selected = []
@@ -510,10 +511,14 @@ def _prepare_batch(files: list[tuple[str, bytes]]) -> tuple[str, list[dict], lis
     batch_identity = hashlib.sha256(("pension-source-batch-v1" + "".join(sorted(checksums))).encode()).hexdigest()
     grouped: dict[str, dict] = {}
     diagnostics = []
+    parse_elapsed = 0.0
+    batch_started = perf_counter()
     for source in sorted(selected, key=lambda item: item["checksum"]):
         filename = source["filename"]
+        parse_started = perf_counter()
         try:
             accounts = _parse_source(source["raw"])
+            parse_elapsed += perf_counter() - parse_started
         except PensionProductError as error:
             raise PensionProductError(error.code, f"{error.message}: {filename}", error.status_code) from error
         except ValueError as error:
@@ -549,12 +554,17 @@ def _prepare_batch(files: list[tuple[str, bytes]]) -> tuple[str, list[dict], lis
             names = ", ".join(sorted(item["filename"] for item in merged["sources"]))
             raise PensionProductError("INVALID_SOURCE_FACT", f"פרטי המקור אינם תקינים: {names}", 422) from error
         merged["components"] = {code: merged["components"].get(code, Decimal("0.00")) for code in COMPONENT_CODES}
+    if timings is not None:
+        timings["parse_ms"] = round(parse_elapsed * 1000, 2)
+        timings["map_prepare_ms"] = round((perf_counter() - batch_started - parse_elapsed) * 1000, 2)
     return batch_identity, [grouped[key] for key in sorted(grouped)], diagnostics
 
 
 def import_source_batch(db: Session, client_id: int, files: list[tuple[str, bytes]], actor: str) -> dict:
     """The sole professional import engine; caller owns the single transaction."""
-    batch_identity, accounts, diagnostics = _prepare_batch(files)
+    timings: dict[str, float] = {}
+    batch_identity, accounts, diagnostics = _prepare_batch(files, timings)
+    persistence_started = perf_counter()
     checksums = {item["checksum"] for account in accounts for item in account["sources"]}
     lock_client(db, client_id)
     previous = list(db.scalars(select(PensionProductSourceLink).where(
@@ -563,7 +573,9 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
     )))
     def response(products):
         return {"batch_identity": batch_identity, "file_count": len(files), "product_count": len(products),
-                "products": [product_response(db, product) for product in products], "diagnostics": diagnostics}
+                "products": [product_response(db, product) for product in products], "diagnostics": diagnostics,
+                "timings_ms": {**timings, "database_phase_ms": round(
+                    (perf_counter() - persistence_started) * 1000, 2)}}
     if previous:
         if {row.checksum for row in previous} != checksums or any(row.batch_identity != batch_identity for row in previous):
             names = ", ".join(sorted(filename for filename, _ in files))

@@ -717,3 +717,75 @@
   }
   .scenario-conversion__ledger thead th:nth-child(2) { position: sticky; top: 0; z-index: 5; }
 }
+
+
+/* 514: professional detail is available on demand, not in every ledger row. */
+.professional-workspace__source-reconciliation {
+  margin: 14px 0;
+  border: 1px solid #cdddec;
+  border-radius: 9px;
+  padding: 10px 13px;
+  background: #f8fbff;
+  font-size: 13px;
+}
+.professional-workspace__source-reconciliation h2 { margin: 0 0 5px; }
+.professional-workspace__source-reconciliation > p { margin: 4px 0 9px; color: #566d83; }
+.professional-workspace__source-item {
+  padding: 7px 10px;
+  margin: 5px 0;
+  border: 1px solid #d9e3ee;
+  border-radius: 6px;
+  background: white;
+}
+.professional-workspace__source-item summary { cursor: pointer; font-size: 12px; }
+.professional-workspace__source-item pre {
+  max-height: 200px;
+  max-width: 100%;
+  overflow: auto;
+  direction: ltr;
+  text-align: left;
+  font-size: 11px;
+}
+.professional-workspace__source-item p { margin: 5px 0; }
+.professional-workspace__conflict {
+  padding: 9px 12px;
+  background: #fff8ef;
+  border: 1px solid #d7b185;
+  border-radius: 8px;
+  font-size: 12px;
+  margin: 4px 0 10px;
+  min-width: 0;
+}
+.professional-workspace__conflict-title {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.professional-workspace__conflict-title span { color: #704816; }
+.professional-workspace__conflict p { margin: 4px 0; }
+.professional-workspace__conflict summary { cursor: pointer; }
+.professional-workspace__conflict details:not([open]) { padding: 0; }
+.professional-workspace__conflict-verify {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+  margin-top: 7px;
+}
+.professional-workspace__conflict-verify label { display: grid; gap: 3px; min-width: 155px; }
+.professional-workspace__conflict-verify button { padding: 7px 12px; }
+.professional-workspace__category-picker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+  margin: 8px 0 14px;
+}
+.professional-workspace__category-picker select {
+  border: 1px solid #b4c9db;
+  border-radius: 6px;
+  padding: 8px 12px;
+  max-width: min(100%, 350px);
+  background: white;
+}

@@ -115,7 +115,7 @@ describe("ScenarioOverviewComparison", () => {
       Promise.resolve(unified(id, version)));
     render(<ScenarioOverviewComparison clientId={7} scenarios={scenarios} retirementAge={67}/>);
     fireEvent.change(screen.getByLabelText("חודש להשוואת הכנסות ברוטו"), {
-      target: { value: period },
+      target: { value: `01/${period.slice(5, 7)}/${period.slice(0, 4)}` },
     });
     await waitFor(() => expect(screen.getAllByText("1000.00 ₪")).toHaveLength(2));
     expect(screen.getAllByText("1500.00 ₪")).toHaveLength(2);

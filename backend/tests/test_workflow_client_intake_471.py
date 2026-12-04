@@ -145,10 +145,9 @@ def test_496_namespaced_person_in_header_is_resolved_like_product_tags():
     raw = with_person(source(account="A", layers=layer("2", "1", "150.00")))
     namespaced_raw = namespaced(raw)
     identity = extract_client_identity([("holds-A.xml", namespaced_raw)])
-    assert identity == {
-        "id_number": "111222333", "full_name": "לקוח סינתטי",
-        "birth_date": __import__("datetime").date(1960, 1, 2),
-    }
+    assert identity["id_number"] == "111222333"
+    assert identity["full_name"] == "לקוח סינתטי"
+    assert identity["birth_date"] == __import__("datetime").date(1960, 1, 2)
     # A prefixed namespace is semantically identical to the default namespace.
     from xml.etree import ElementTree as ET
     tree = ET.fromstring(namespaced_raw)
@@ -291,3 +290,126 @@ def test_496_basic_customer_does_not_take_identity_from_employer_or_account():
     with __import__("pytest").raises(PensionProductError) as exc:
         extract_client_identity([("ambiguous.xml", xml)])
     assert exc.value.code == "CLIENT_IDENTITY_NOT_UNIQUE"
+
+
+def actual_shape_xml(account: str, id_number: str = "001234567", *,
+                     gender: str = "1", name: str = "אדם") -> bytes:
+    """Synthetic data using verified REAL customer nesting; no customer XML."""
+    original = source(account=account, layers=layer("2", "1", "150.00"),
+                      fields="<TOTAL-CHISACHON-MTZBR>150.00</TOTAL-CHISACHON-MTZBR>")
+    inner = original.decode("utf-8")[len("<Root>"):-len("</Root>")]
+    customer = (
+        "<YeshutLakoach>"
+        f"<MISPAR-ZIHUY-LAKOACH>{id_number}</MISPAR-ZIHUY-LAKOACH>"
+        f"<SHEM-PRATI>{name}</SHEM-PRATI>"
+        "<SHEM-MISHPACHA>סינתטי</SHEM-MISHPACHA>"
+        "<TAARICH-LEYDA>19600102</TAARICH-LEYDA>"
+        f"<MIN>{gender}</MIN>"
+        "<MATZAV-MISHPACHTI>2</MATZAV-MISHPACHTI>"
+        "<SHEM-YISHUV>עיר מדומה</SHEM-YISHUV>"
+        "<MISPAR-CELLULARI>0500000000</MISPAR-CELLULARI>"
+        "</YeshutLakoach>"
+    )
+    return (f"<Mimshak><YeshutYatzran><Mutzarim><Mutzar>"
+            f"<NetuneiMutzar>{customer}</NetuneiMutzar>"
+            f"{inner}</Mutzar></Mutzarim></YeshutYatzran></Mimshak>").encode("utf-8")
+
+
+def test_499_representative_real_structure_five_files_and_profile(engine):
+    from app.models.client_profile import ClientProfile
+    from sqlalchemy import select
+    factory = sessionmaker(bind=engine)
+    def override():
+        with factory() as db:
+            yield db
+    app = FastAPI()
+    app.include_router(client_router)
+    app.dependency_overrides[get_db] = override
+    try:
+        with TestClient(app) as api:
+            files = [
+                ("files", (f"real-shape-{i}.xml",
+                           actual_shape_xml(f"ACCOUNT-{i}", id_number=(
+                               "00000000001234567"[-16:] if i % 2 else "001234567"
+                           )), "application/xml"))
+                for i in range(5)
+            ]
+            # Verify no undocumented padding changes the canonical ID.
+            assert extract_client_identity([(n[1][0], n[1][1]) for n in files])["id_number"] == "001234567"
+            first = api.post("/api/clients/intake-import", files=files)
+            assert first.status_code == 200, first.text
+            body = first.json()
+            assert body["created"] is True
+            assert body["client"]["id_number"] == "001234567"
+            assert body["import"]["file_count"] == 5
+            assert body["import"]["product_count"] == 5
+            client_id = body["client"]["client_id"]
+            with factory() as db:
+                profile = db.scalar(select(ClientProfile).where(ClientProfile.client_id == client_id))
+                assert profile is not None
+                assert profile.gender == "male"
+                assert profile.birth_date.isoformat() == "1960-01-02"
+                assert "0500000000" in profile.contact_details
+                assert "מצב משפחתי" in profile.notes
+                products = db.scalars(select(PensionProduct).where(PensionProduct.client_id == client_id)).all()
+                assert len(products) == 5
+                assert all(p.reported_product_total is not None for p in products)
+                assert all(p.reported_product_total == __import__("decimal").Decimal("150.00") for p in products)
+                assert all(db.scalar(select(func.count()).select_from(PensionProductComponent)
+                                      .where(PensionProductComponent.product_id == p.product_id)) == 11
+                           for p in products)
+            again = api.post("/api/clients/intake-import", files=files)
+            assert again.status_code == 200, again.text
+            assert again.json()["created"] is False
+            assert again.json()["client"]["client_id"] == client_id
+            with factory() as db:
+                assert db.scalar(select(func.count()).select_from(PensionProduct).where(
+                    PensionProduct.client_id == client_id)) == 5
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_499_real_product_metadata_conflicts_fail_closed(engine):
+    factory = sessionmaker(bind=engine)
+    def override():
+        with factory() as db:
+            yield db
+    app = FastAPI()
+    app.include_router(client_router)
+    app.dependency_overrides[get_db] = override
+    try:
+        with TestClient(app) as api:
+            files = [
+                ("files", ("same.xml", actual_shape_xml("ONE", "001234567"), "application/xml")),
+                ("files", ("different.xml", actual_shape_xml("TWO", "009876543"), "application/xml")),
+            ]
+            result = api.post("/api/clients/intake-import", files=files)
+            assert result.status_code == 409, result.text
+            assert result.json()["detail"]["code"] == "CROSS_FILE_CLIENT_IDENTITY_CONFLICT"
+            with factory() as db:
+                assert db.scalar(select(func.count()).select_from(Client).where(
+                    Client.id_number.in_(["001234567", "009876543"]))) == 0
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_499_repeated_customer_blocks_identical_accepted_and_conflicts_rejected():
+    from xml.etree import ElementTree as ET
+    raw = actual_shape_xml("ONE")
+    root = ET.fromstring(raw)
+    parent = next(node for node in root.iter() if node.tag == "NetuneiMutzar")
+    parent.append(ET.fromstring(ET.tostring(parent.find("YeshutLakoach"))))
+    same = ET.tostring(root)
+    assert extract_client_identity([("repeated.xml", same)])["id_number"] == "001234567"
+    parent[-1].find("MISPAR-ZIHUY-LAKOACH").text = "009876543"
+    from pytest import raises
+    with raises(PensionProductError) as error:
+        extract_client_identity([("conflicting.xml", ET.tostring(root))])
+    assert error.value.code == "CLIENT_IDENTITY_NOT_UNIQUE"
+
+
+def test_499_identity_padding_keeps_israeli_leading_zeroes():
+    cases = ("001234567", "00000000001234567"[-16:], "01234567")
+    for value in cases:
+        result = extract_client_identity([("case.xml", actual_shape_xml("ONE", value))])
+        assert result["id_number"] == "001234567"

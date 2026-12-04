@@ -733,7 +733,8 @@ export function RetirementWorkspaceScreen() {
             const diagnostics = product.source_history?.flatMap(source => source.diagnostics || []) || [];
             const unresolved = diagnostics.filter(d => d.code === "unmapped_layer"
               || d.code === "unmapped_product_type" || d.code === "reported_total_mismatch"
-              || (d.code === "source_fact" && d.unresolved === true && d.applied !== false));
+              || d.code === "unmapped_fallback_role"
+              || (d.code === "source_fact" && d.unresolved === true));
             const missing = product.reported_product_total == null;
             const zero = product.reported_product_total === "0.00" || product.reported_product_total === "0";
             if (!unresolved.length && !missing && !zero) return null;
@@ -747,6 +748,7 @@ export function RetirementWorkspaceScreen() {
               {unresolved.map((d, index) => <p key={index}>
                 {d.code === "unmapped_layer" ? "שכבת יתרה ללא סיווג מקצועי"
                   : d.code === "unmapped_product_type" ? "סוג מוצר ללא מיפוי"
+                  : d.code === "unmapped_fallback_role" ? "שורת יתרה ללא סיווג תגמולים"
                   : d.code === "reported_total_mismatch" ? "פער בין חיסכון מצטבר לערך פדיון"
                   : "יתרה מדווחת שלא מופתה"}
                 {d.value != null ? ": " + String(d.value) + " ₪" : ""}

@@ -977,3 +977,18 @@ export function verifyClearinghouseFieldConflict(
     { method: "POST", body: JSON.stringify({ value }) }
   );
 }
+
+
+/** Archives a user-entered fact after CAS verification; financial provenance remains intact. */
+function archiveFact(clientId: number, category: string, id: number, expectedVersion: number): Promise<{ archived: boolean; id: number }> {
+  return requestJson<{ archived: boolean; id: number }>(
+    `/clients/${clientId}/${category}/${id}?expected_version=${expectedVersion}`,
+    { method: "DELETE" },
+  );
+}
+export const archiveCapitalAsset = (clientId: number, id: number, version: number) =>
+  archiveFact(clientId, "capital-assets", id, version);
+export const archiveRecurringIncome = (clientId: number, id: number, version: number) =>
+  archiveFact(clientId, "recurring-incomes", id, version);
+export const archiveRecurringExpense = (clientId: number, id: number, version: number) =>
+  archiveFact(clientId, "recurring-expenses", id, version);

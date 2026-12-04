@@ -120,18 +120,39 @@ it("saves an entire program with multiple components in one atomic draft call", 
   ]);
 });
 
-it("saves an entire column spanning two distinct programs", async () => {
+it("allows cross-program multiple-cell planning without a whole-column button", async () => {
   const onApply = vi.fn().mockResolvedValue(true);
   render(<ScenarioConversionMatrix products={[
     product("p1", "Program A", { [second]: "180.00" }),
     product("p2", "Program B", { [second]: "90.00" }),
   ]} scenario={scenario} disabled={false} busy={false} onApply={onApply} />);
-  fireEvent.click(screen.getByRole("button", { name: `המר טור ${PORTFOLIO_COMPONENT_COLUMNS[6][1]}` }));
+  expect(screen.queryByRole("button", { name: `המר טור ${PORTFOLIO_COMPONENT_COLUMNS[6][1]}` })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "בחר רכיבים מרובים" }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program B` }));
   fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "02/04/2030" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור 2 המרות בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
   expect(onApply.mock.calls[0][0].map((row: { source_product_id: string }) => row.source_product_id))
     .toEqual(["p1", "p2"]);
+});
+
+it("exposes and selects the furthest of all eleven RTL columns", async () => {
+  const onApply = vi.fn().mockResolvedValue(true);
+  const last = PORTFOLIO_COMPONENT_COLUMNS.at(-1)!;
+  const p = product("p1", "Program A", { [last[0]]: "150.00" });
+  render(<ScenarioConversionMatrix products={[p]} scenario={scenario}
+    disabled={false} busy={false} onApply={onApply} />);
+  expect(screen.getByRole("region", { name: "טבלת יתרות לתכנון המרות" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "גלול שמאלה" })).toBeTruthy();
+  expect(screen.getAllByRole("columnheader")).toHaveLength(15);
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${last[1]} בתוכנית Program A` }));
+  fireEvent.change(screen.getByLabelText("סכום להמרה"), { target: { value: "55.00" } });
+  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "18/03/2030" } });
+  fireEvent.click(screen.getByRole("button", { name: "שמור המרה בחלופה" }));
+  await waitFor(() => expect(onApply).toHaveBeenCalledWith([
+    expect.objectContaining({ component_code: last[0], amount: "55.00", effective_date: "2030-03-18" }),
+  ]));
 });
 
 it("blocks whole-program conversion if any positive component has no valid source ID", () => {

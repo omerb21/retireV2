@@ -703,9 +703,6 @@ export function RetirementWorkspaceScreen() {
             </thead>
             <tbody>
               {shownProducts.map(product => {
-                const unmapped = product.source_history?.some(source => source.diagnostics.some(
-                  diagnostic => diagnostic.state === "SOURCE_PRESENT_NONZERO_UNMAPPED" && diagnostic.unresolved === true,
-                )) ?? false;
                 return <tr key={product.product_id}>
                 <th scope="row"><strong>{product.product_name}</strong><small>חשבון {product.account_reference ?? "לא נמסר"}</small>
                 </th>

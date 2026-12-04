@@ -518,7 +518,8 @@ const factSectionConfigs: FactSectionConfig[] = [
     ],
     list: (clientId, lifecycleStatus) => getCapitalAssets(clientId, lifecycleStatus) as Promise<FactItem[]>,
     create: (clientId, payload) => createCapitalAsset(clientId, payload as unknown as CapitalAssetCreatePayload),
-    update: (clientId, id, payload) => updateCapitalAsset(clientId, id, payload as unknown as import("../api/clientsApi").CapitalAssetUpdatePayload)
+    update: (clientId, id, payload) => updateCapitalAsset(clientId, id, payload as unknown as import("../api/clientsApi").CapitalAssetUpdatePayload),
+    archive: archiveCapitalAsset
   },
   {
     key: "recurring-incomes",
@@ -582,7 +583,8 @@ const factSectionConfigs: FactSectionConfig[] = [
     list: (clientId, lifecycleStatus) => getRecurringIncomes(clientId, lifecycleStatus) as Promise<FactItem[]>,
     create: (clientId, payload) =>
       createRecurringIncome(clientId, payload as unknown as RecurringIncomeCreatePayload),
-    update: (clientId, id, payload) => updateRecurringIncome(clientId, id, payload as unknown as import("../api/clientsApi").RecurringIncomeUpdatePayload)
+    update: (clientId, id, payload) => updateRecurringIncome(clientId, id, payload as unknown as import("../api/clientsApi").RecurringIncomeUpdatePayload),
+    archive: archiveRecurringIncome
   },
   {
     key: "recurring-expenses",
@@ -646,7 +648,8 @@ const factSectionConfigs: FactSectionConfig[] = [
     list: (clientId, lifecycleStatus) => getRecurringExpenses(clientId, lifecycleStatus) as Promise<FactItem[]>,
     create: (clientId, payload) =>
       createRecurringExpense(clientId, payload as unknown as RecurringExpenseCreatePayload),
-    update: (clientId, id, payload) => updateRecurringExpense(clientId, id, payload as unknown as import("../api/clientsApi").RecurringExpenseUpdatePayload)
+    update: (clientId, id, payload) => updateRecurringExpense(clientId, id, payload as unknown as import("../api/clientsApi").RecurringExpenseUpdatePayload),
+    archive: archiveRecurringExpense
   },
   {
     key: "retirement-timing-work-intentions",

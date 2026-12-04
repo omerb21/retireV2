@@ -734,7 +734,7 @@ export function RetirementWorkspaceScreen() {
             const unresolved = diagnostics.filter(d => d.code === "unmapped_layer"
               || d.code === "unmapped_product_type" || d.code === "reported_total_mismatch"
               || d.code === "unmapped_fallback_role"
-              || (d.code === "source_fact" && d.unresolved === true));
+              || (d.unresolved === true && d.state === "SOURCE_PRESENT_NONZERO_UNMAPPED"));
             const missing = product.reported_product_total == null;
             const zero = product.reported_product_total === "0.00" || product.reported_product_total === "0";
             if (!unresolved.length && !missing && !zero) return null;

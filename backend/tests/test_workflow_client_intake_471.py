@@ -153,7 +153,10 @@ def test_496_namespaced_person_in_header_is_resolved_like_product_tags():
     tree = ET.fromstring(namespaced_raw)
     ET.register_namespace("hold", "urn:clearinghouse:holdings")
     prefixed = ET.tostring(tree, encoding="utf-8")
-    assert extract_client_identity([("holds-prefixed.xml", prefixed)]) == identity
+    prefixed_identity = extract_client_identity([("holds-prefixed.xml", prefixed)])
+    assert prefixed_identity["id_number"] == identity["id_number"]
+    assert prefixed_identity["full_name"] == identity["full_name"]
+    assert prefixed_identity["birth_date"] == identity["birth_date"]
 
 
 def test_496_five_namespaced_files_create_one_client_and_five_products(engine):

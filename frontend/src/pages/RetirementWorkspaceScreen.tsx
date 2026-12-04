@@ -806,11 +806,14 @@ export function RetirementWorkspaceScreen() {
         {supplementError && <p role="alert">{supplementError}</p>}
         {linkError && <p role="alert">{linkError}</p>}
         {supplement?.clientId === clientId && !supplementError && <>
-          <nav aria-label="סינון נתונים משלימים" className="professional-workspace__supplement-filter">
-            <button type="button" aria-pressed={supplementCategory === null} onClick={() => chooseSupplementCategory(null)}>כל הנתונים</button>
-            {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
-              <button key={label} type="button" aria-pressed={supplementCategory === index} onClick={() => chooseSupplementCategory(index)}>{label} ({supplement.groups[index].length})</button>)}
-          </nav>
+          <label className="professional-workspace__category-picker">קטגוריית נתונים משלימים
+            <select value={supplementCategory === null ? "all" : String(supplementCategory)}
+              onChange={event => chooseSupplementCategory(event.target.value === "all" ? null : Number(event.target.value))}>
+              <option value="all">כל שש הקטגוריות</option>
+              {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
+                <option key={label} value={index}>{label} ({supplement.groups[index].length})</option>)}
+            </select>
+          </label>
           <div className="professional-workspace__identity">
           {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
             (supplementCategory === null || supplementCategory === index) && <section key={label} className={supplement.groups[index].length ? "has-records" : "is-empty"}>
@@ -832,8 +835,8 @@ export function RetirementWorkspaceScreen() {
                 }}>הוסף רשומת תעסוקה</button></p>}
               {index === 1 && <p>ריכוז מענקים מדווחים לתצוגה ובקרה. יצירת מענק חדש מתבצעת מתוך תקופת העסקה היסטורית; מענקים ישנים שלא שויכו נשארים גלויים עד לשיוך מפורש.</p>}
               {index === 0 ? <p>עריכת תקופות תעסוקה והתחשבנות מתבצעת כאן, באמצעות כפתור "תקן רשומת תעסוקה" בכל תקופה.</p>
-                : index === 1 ? <p>תיקון מענק מתבצע כאן. <Link to={"/clients/" + clientId + "/grants"}>פעולות מענקים נוספות בממשק הוותיק</Link></p>
-                : <p><Link to={"/clients/" + clientId + "/" + (index === 2 ? "actual-capitalizations" : "planning-input")}>פתיחת עריכה: {label}</Link></p>}
+                : index === 1 ? <p>תיקון מענקים מתוך הרשימה. מענק חדש נוצר מתקופת העסקה מתאימה.</p>
+                : <p>הוספה ועריכה של נתונים בקטגוריה זו זמינות כאן, ללא מעבר למסך אחר.</p>}
               {supplement.groups[index].length === 0 ? <p>לא קיימות רשומות</p> : <ul>
                 {supplement.groups[index].map((item, itemIndex) => <li key={itemIndex}>
                   <strong>{item.title}</strong> <span>{item.detail}</span>

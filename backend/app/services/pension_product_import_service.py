@@ -334,9 +334,19 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
             last = one("SHEM-MISHPACHA", "SHEM-MISHPACHA-LAKOACH")
             dob = one("TAARICH-LEIDA", "TAARICH-LEYDA", "TAARICH-LEIDA-LAKOACH")
             if (not id_number or not id_number.isascii() or not id_number.isdigit()
-                    or len(id_number) != 9 or not first or not last):
+                    or not (8 <= len(id_number) <= 16) or not first or not last):
                 raise PensionProductError("CLIENT_IDENTITY_INCOMPLETE",
                                           "לא קיימים פרטי זיהוי מלאים ואמינים לפתיחת תיק מהקובץ", 422)
+            # Production clearinghouse exports may left-pad the same 9-digit
+            # Israeli ID to 16 characters. Keep the meaningful nine digits,
+            # INCLUDING their own leading zeros. Never strip all zeros.
+            if len(id_number) > 9:
+                if any(char != "0" for char in id_number[:-9]):
+                    raise PensionProductError("CLIENT_IDENTITY_INCOMPLETE",
+                                              "מספר הזיהוי אינו בפורמט נתמך", 422)
+                id_number = id_number[-9:]
+            else:
+                id_number = id_number.zfill(9)
             birth_date = _date(dob) if dob else None
             if birth_date is not None and birth_date > date.today():
                 raise PensionProductError("CLIENT_BIRTH_DATE_INVALID", "תאריך לידה מאוחר מהיום", 422)
@@ -366,9 +376,14 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
                 if key in {"id_number", "full_name"} or value is None:
                     continue
                 if combined[key] is not None and combined[key] != value:
-                    raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
-                                              "נתוני הלקוח בקובץ סותרים זה את זה", 422)
-                combined[key] = value
+                    if key in {"birth_date", "gender"}:
+                        raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
+                                                  "נתוני זיהוי מהותיים בקובץ סותרים זה את זה", 422)
+                    # Contact and address evidence can differ between reports.
+                    # Never silently choose one as an authoritative client fact.
+                    combined[key] = None
+                elif combined[key] is None:
+                    combined[key] = value
         identities.append(combined)
 
     canonical = dict(identities[0])
@@ -380,9 +395,12 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
             if key in {"id_number", "full_name"} or value is None:
                 continue
             if canonical[key] is not None and canonical[key] != value:
-                raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
-                                          "פרטי לקוח סותרים בין הקבצים", 409)
-            canonical[key] = value
+                if key in {"birth_date", "gender"}:
+                    raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
+                                              "פרטי זיהוי מהותיים סותרים בין הקבצים", 409)
+                canonical[key] = None
+            elif canonical[key] is None:
+                canonical[key] = value
     return canonical
 
 

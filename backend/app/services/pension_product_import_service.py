@@ -367,40 +367,45 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
             }
 
         file_identities = [person_identity(node) for node in people]
-        combined = dict(file_identities[0])
-        for other in file_identities[1:]:
-            if any(other[key] != combined[key] for key in ("id_number", "full_name")):
-                raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
-                                          "ישויות הלקוח בקובץ אינן תואמות", 422)
-            for key, value in other.items():
-                if key in {"id_number", "full_name"} or value is None:
-                    continue
-                if combined[key] is not None and combined[key] != value:
-                    if key in {"birth_date", "gender"}:
-                        raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
-                                                  "נתוני זיהוי מהותיים בקובץ סותרים זה את זה", 422)
-                    # Contact and address evidence can differ between reports.
-                    # Never silently choose one as an authoritative client fact.
-                    combined[key] = None
-                elif combined[key] is None:
-                    combined[key] = value
-        identities.append(combined)
+        identities.extend((filename, entry) for entry in file_identities)
 
-    canonical = dict(identities[0])
-    for other in identities[1:]:
-        if any(other[key] != canonical[key] for key in ("id_number", "full_name")):
+    # Identity is established ONLY by a normalized national ID and the
+    # explicitly scoped customer name. Date of birth, gender and contacts
+    # are source assertions which may disagree without changing the person.
+    customer = identities[0][1]
+    for _, entry in identities[1:]:
+        if entry["id_number"] != customer["id_number"] or entry["full_name"] != customer["full_name"]:
             raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
-                                      "הקבצים אינם משויכים לאותו לקוח באופן חד-משמעי", 409)
-        for key, value in other.items():
-            if key in {"id_number", "full_name"} or value is None:
+                                      "הקבצים כוללים זהויות לקוח שונות. לא בוצעה קליטה.", 409)
+
+    fields = tuple(key for key in customer if key not in {"id_number", "full_name"})
+    evidence = {}
+    conflicts = {}
+    canonical = {"id_number": customer["id_number"], "full_name": customer["full_name"]}
+    for key in fields:
+        by_value: dict[str, set[str]] = {}
+        for filename, entry in identities:
+            value = entry[key]
+            if value is None:
                 continue
-            if canonical[key] is not None and canonical[key] != value:
-                if key in {"birth_date", "gender"}:
-                    raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
-                                              "פרטי זיהוי מהותיים סותרים בין הקבצים", 409)
-                canonical[key] = None
-            elif canonical[key] is None:
-                canonical[key] = value
+            encoded = value.isoformat() if isinstance(value, date) else str(value)
+            by_value.setdefault(encoded, set()).add(filename)
+        evidence[key] = [
+            {"value": value, "files": sorted(filenames)}
+            for value, filenames in sorted(by_value.items())
+        ]
+        # Collect all evidence before making a decision. Once a conflict is
+        # seen, a subsequent matching observation cannot cancel it.
+        if len(by_value) > 1:
+            conflicts[key] = evidence[key]
+            canonical[key] = None
+        elif len(by_value) == 1:
+            original = next(entry[key] for _, entry in identities if entry[key] is not None)
+            canonical[key] = original
+        else:
+            canonical[key] = None
+    canonical["source_evidence"] = evidence
+    canonical["source_conflicts"] = conflicts
     return canonical
 
 

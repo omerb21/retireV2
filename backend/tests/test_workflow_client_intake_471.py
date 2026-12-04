@@ -55,6 +55,11 @@ def test_atomic_case_import_idempotent_preserves_imported_components(engine):
             assert first["created"] is True
             assert first["client"]["id_number"] == "111222333"
             assert first["import"]["product_count"] == 1
+            timings = first["timings_ms"]
+            for key in ("server_file_read_ms", "identity_ms", "parse_ms",
+                        "map_prepare_ms", "database_phase_ms", "server_total_ms"):
+                assert isinstance(timings[key], (int, float))
+                assert timings[key] >= 0
             client_id = first["client"]["client_id"]
             with factory() as db:
                 rows = db.scalars(select(PensionProduct).where(

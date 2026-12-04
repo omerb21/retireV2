@@ -2241,6 +2241,55 @@ def update_recurring_expense(
     return _recurring_expense_to_response(row)
 
 
+
+@router.delete("/{client_id}/capital-assets/{capital_asset_id}")
+def archive_capital_asset(
+    client_id: int, capital_asset_id: int,
+    expected_version: int = Query(ge=1), db: Session = Depends(get_db),
+) -> dict:
+    _require_client(db, client_id)
+    row = _require_capital_asset(db, client_id, capital_asset_id)
+    _assert_fact_version(row, expected_version)
+    if row.origin_kind == "canonical_component_conversion":
+        raise HTTPException(409, detail={"code": "CONVERSION_DESTINATION_READ_ONLY",
+                                          "message": "יש לבטל את ההמרה ממקור ההחלטה"})
+    if row.lifecycle_status != "current":
+        raise HTTPException(409, detail={"code": "FACT_ALREADY_ARCHIVED"})
+    row.lifecycle_status = "superseded"
+    _commit_fact_cas(db)
+    return {"archived": True, "id": capital_asset_id}
+
+
+@router.delete("/{client_id}/recurring-incomes/{recurring_income_id}")
+def archive_recurring_income(
+    client_id: int, recurring_income_id: int,
+    expected_version: int = Query(ge=1), db: Session = Depends(get_db),
+) -> dict:
+    _require_client(db, client_id)
+    row = _require_recurring_income(db, client_id, recurring_income_id)
+    _assert_fact_version(row, expected_version)
+    if row.lifecycle_status != "current":
+        raise HTTPException(409, detail={"code": "FACT_ALREADY_ARCHIVED"})
+    row.lifecycle_status = "superseded"
+    _commit_fact_cas(db)
+    return {"archived": True, "id": recurring_income_id}
+
+
+@router.delete("/{client_id}/recurring-expenses/{recurring_expense_id}")
+def archive_recurring_expense(
+    client_id: int, recurring_expense_id: int,
+    expected_version: int = Query(ge=1), db: Session = Depends(get_db),
+) -> dict:
+    _require_client(db, client_id)
+    row = _require_recurring_expense(db, client_id, recurring_expense_id)
+    _assert_fact_version(row, expected_version)
+    if row.lifecycle_status != "current":
+        raise HTTPException(409, detail={"code": "FACT_ALREADY_ARCHIVED"})
+    row.lifecycle_status = "superseded"
+    _commit_fact_cas(db)
+    return {"archived": True, "id": recurring_expense_id}
+
+
 @router.post(
     "/{client_id}/retirement-timing-work-intentions",
     response_model=RetirementTimingWorkIntentionResponse,

@@ -548,13 +548,16 @@ def test_514_format_only_phone_email_numeric_codes_do_not_trigger_identity_confl
     variants = xml.replace(
         b"<MISPAR-CELLULARI>0500000000</MISPAR-CELLULARI>",
         b"<MISPAR-CELLULARI>050-000-0000</MISPAR-CELLULARI>")
-    variants = variants.replace(
-        b"<E-MAIL>test@example.com</E-MAIL>",
-        b"<E-MAIL>TEST@EXAMPLE.COM</E-MAIL>")
+    xml = xml.replace(b"</YeshutLakoach>", b"<E-MAIL>test@example.com</E-MAIL></YeshutLakoach>")
+    variants = variants.replace(b"</YeshutLakoach>", b"<E-MAIL>TEST@EXAMPLE.COM</E-MAIL></YeshutLakoach>")
+    variants = variants.replace(b"<MATZAV-MISHPACHTI>2</MATZAV-MISHPACHTI>",
+                                b"<MATZAV-MISHPACHTI>02</MATZAV-MISHPACHTI>")
     identity = extract_client_identity([("original.xml", xml), ("variant.xml", variants)])
     assert "mobile" not in identity["source_conflicts"]
     assert "email" not in identity["source_conflicts"]
+    assert "marital_status_code" not in identity["source_conflicts"]
     assert len(identity["source_evidence"]["mobile"]) == 2
+    assert len(identity["source_evidence"]["email"]) == 2
 
 
 def test_514_different_phone_values_still_flagged_for_planner_review():

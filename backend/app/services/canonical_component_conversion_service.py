@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models.canonical_conversion import batches, conversions, allocations, pensions, reversals
 from app.models.client_profile import ClientProfile
+from app.models.missing_data_item import MissingDataItem
 from app.models.pension_product import COMPONENT_CODES, PensionProduct, PensionProductComponent
 from app.models.retirement_facts import CapitalAsset
 from app.schemas.pension_product import exact_money
@@ -86,6 +87,19 @@ def _preflight(db, client_id, request):
     if request.destination_type == "pension":
         if request.pension is None:
             fail("PENSION_INPUTS_REQUIRED", status=422)
+        # Fail closed before coefficient lookup when age or sex is disputed.
+        # This is a preflight safety gate, not a change to the calculation.
+        unresolved = db.scalars(select(MissingDataItem).where(
+            MissingDataItem.client_id == client_id,
+            MissingDataItem.missing_item_type == "clearinghouse_conflict",
+            MissingDataItem.missing_status == "open",
+            MissingDataItem.missing_data_item_id.in_(
+                [f"CHC-{client_id}-birth_date", f"CHC-{client_id}-gender"]
+            ),
+        )).all()
+        if unresolved:
+            fail("CLEARINGHOUSE_PERSONAL_FACT_UNVERIFIED",
+                 "נדרש אימות מקצועי של תאריך הלידה או המין לפני חישוב מקדם הקצבה")
         profile = db.scalar(select(ClientProfile).where(ClientProfile.client_id == client_id))
         coef = coefficient(product, profile, **request.pension.model_dump())
     elif request.pension is not None:

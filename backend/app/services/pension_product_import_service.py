@@ -336,6 +336,18 @@ def _parse_source(raw: bytes) -> list[dict]:
     return results
 
 
+def _personal_comparison_value(field: str, value: str) -> str:
+    """Normalize for comparison only. Source evidence remains untouched."""
+    if field in {"mobile", "phone"}:
+        # Hyphens, spaces and parentheses are formatting, never identity.
+        return "".join(char for char in value if char.isascii() and char.isdigit())
+    if field == "email":
+        return value.casefold()
+    if field in {"marital_status_code", "zip_code", "house_number"}:
+        return str(int(value)) if value.isascii() and value.isdigit() else value
+    return value
+
+
 def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
     """Read the explicitly scoped clearinghouse customer, not an account holder guess.
 
@@ -466,14 +478,15 @@ def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
             {"value": value, "files": sorted(filenames)}
             for value, filenames in sorted(by_value.items())
         ]
-        # Collect all evidence before making a decision. Once a conflict is
-        # seen, a subsequent matching observation cannot cancel it.
-        if len(by_value) > 1:
+        normalized = {_personal_comparison_value(key, value) for value in by_value}
+        # Compare normalized values, but retain all original representations
+        # and the earliest source value for non-conflicting fields.
+        if len(normalized) > 1:
             conflicts[key] = evidence[key]
             canonical[key] = None
-        elif len(by_value) == 1:
-            original = next(entry[key] for _, entry in identities if entry[key] is not None)
-            canonical[key] = original
+        elif len(normalized) == 1:
+            canonical[key] = next(entry[key] for _, entry in identities
+                                  if entry[key] is not None)
         else:
             canonical[key] = None
     canonical["source_evidence"] = evidence

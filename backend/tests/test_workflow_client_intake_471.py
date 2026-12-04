@@ -540,3 +540,28 @@ def test_505_disputed_gender_and_contacts_are_not_customer_identity():
     assert result["gender"] is None
     assert result["mobile"] is None
     assert set(result["source_conflicts"]) == {"gender", "mobile"}
+
+
+def test_514_format_only_phone_email_numeric_codes_do_not_trigger_identity_conflict():
+    """Comparison normalization never destroys raw source representations."""
+    xml = actual_shape_xml("514-A")
+    variants = xml.replace(
+        b"<MISPAR-CELLULARI>0500000000</MISPAR-CELLULARI>",
+        b"<MISPAR-CELLULARI>050-000-0000</MISPAR-CELLULARI>")
+    variants = variants.replace(
+        b"<E-MAIL>test@example.com</E-MAIL>",
+        b"<E-MAIL>TEST@EXAMPLE.COM</E-MAIL>")
+    identity = extract_client_identity([("original.xml", xml), ("variant.xml", variants)])
+    assert "mobile" not in identity["source_conflicts"]
+    assert "email" not in identity["source_conflicts"]
+    assert len(identity["source_evidence"]["mobile"]) == 2
+
+
+def test_514_different_phone_values_still_flagged_for_planner_review():
+    xml = actual_shape_xml("514-B")
+    changed = xml.replace(
+        b"<MISPAR-CELLULARI>0500000000</MISPAR-CELLULARI>",
+        b"<MISPAR-CELLULARI>050-999-0000</MISPAR-CELLULARI>")
+    identity = extract_client_identity([("original.xml", xml), ("changed.xml", changed)])
+    assert identity["mobile"] is None
+    assert len(identity["source_conflicts"]["mobile"]) == 2

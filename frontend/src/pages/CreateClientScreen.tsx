@@ -45,7 +45,9 @@ export function CreateClientScreen() {
     setIsSubmitting(true);
     setImportMessage(null);
     try {
+      const uploadStartedAt = performance.now();
       const result = await importClientFromClearinghouse(files);
+      const responseAt = performance.now();
       const exceptions = result.import.diagnostics.flatMap(row =>
         row.diagnostics.filter(item => {
           if (!item || typeof item !== "object") return false;
@@ -58,6 +60,9 @@ export function CreateClientScreen() {
           importSummary: {
             fileCount: result.import.file_count, productCount: result.import.product_count,
             exceptionFiles: Array.from(new Set(exceptions)),
+            timings: result.timings_ms,
+            browserTransportMs: Math.round((responseAt - uploadStartedAt) * 100) / 100,
+            navigationStartedAt: uploadStartedAt,
           },
         },
       });

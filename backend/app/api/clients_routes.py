@@ -1601,6 +1601,49 @@ async def create_or_import_client_from_clearinghouse(
                     "הקובץ אינו תואם לפרטי הלקוח שכבר קיימים. לא בוצעה קליטה.",
                     409,
                 )
+        # Only map facts supported by the existing client/profile columns.
+        # Preserve prior manually verified profile data on repeat imports.
+        if client.birth_date is None and identity["birth_date"] is not None:
+            client.birth_date = identity["birth_date"]
+        contact_parts = [
+            label + ": " + identity[key]
+            for key, label in (("mobile", "נייד"), ("phone", "טלפון"), ("email", "דוא\"ל"))
+            if identity.get(key)
+        ]
+        contact_details = " | ".join(contact_parts)
+        notes_parts = [
+            label + ": " + str(identity[key])
+            for key, label in (("marital_status_code", "מצב משפחתי (קוד מסלקה)"),
+                               ("city", "יישוב"), ("street", "רחוב"),
+                               ("house_number", "מספר בית"), ("zip_code", "מיקוד"))
+            if identity.get(key)
+        ]
+        profile = db.scalar(select(ClientProfile).where(
+            ClientProfile.client_id == client.client_id
+        ).with_for_update())
+        if profile is None:
+            profile = ClientProfile(
+                client_profile_id=uuid4().hex,
+                client_id=client.client_id,
+                birth_date=identity["birth_date"],
+                gender=identity["gender"],
+                contact_method=("clearinghouse" if contact_details and len(contact_details) <= 255 else None),
+                contact_details=(contact_details if contact_details and len(contact_details) <= 255 else None),
+                notes=("מידע מדווח במסלקה, טרם אומת:\\n" + "\\n".join(notes_parts) if notes_parts else None),
+            )
+            db.add(profile)
+        else:
+            if (profile.gender and identity["gender"]
+                    and profile.gender != identity["gender"]):
+                raise PensionProductError(
+                    "EXISTING_CLIENT_IDENTITY_CONFLICT",
+                    "מין הלקוח בקובץ אינו תואם לפרופיל הקיים", 409,
+                )
+            if profile.birth_date is None and identity["birth_date"] is not None:
+                profile.birth_date = identity["birth_date"]
+            if profile.gender is None and identity["gender"] is not None:
+                profile.gender = identity["gender"]
+            # Never replace manually entered contact/notes on repeated uploads.
         batch = import_source_batch(
             db, client.client_id, selected, "planner:clearinghouse-intake",
         )

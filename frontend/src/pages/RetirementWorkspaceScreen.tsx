@@ -644,6 +644,10 @@ export function RetirementWorkspaceScreen() {
         {(() => {
           const summary = (location.state as {importSummary?: {
             fileCount?: number; productCount?: number; exceptionFiles?: string[];
+            browserTransportMs?: number; navigationStartedAt?: number;
+            timings?: {server_file_read_ms?: number; identity_ms?: number;
+              parse_ms?: number; map_prepare_ms?: number; database_phase_ms?: number;
+              server_total_ms?: number};
           }} | null)?.importSummary;
           if (!summary || !Number.isSafeInteger(summary.fileCount)
               || !Number.isSafeInteger(summary.productCount)
@@ -655,6 +659,20 @@ export function RetirementWorkspaceScreen() {
               {" "}{summary.exceptionFiles.join(", ")}.
             </p>}
             <p>נתוני המקור הם עובדתיים. הצלחת הקליטה אינה אישור לתכנון או לביצוע.</p>
+            {summary.timings && <details><summary>מדידת שלבי הקליטה (אלפיות שנייה)</summary>
+              <dl>
+                <dt>קריאת קבצים בשרת</dt><dd>{summary.timings.server_file_read_ms ?? "לא נמדד"}</dd>
+                <dt>זיהוי לקוח</dt><dd>{summary.timings.identity_ms ?? "לא נמדד"}</dd>
+                <dt>פענוח XML</dt><dd>{summary.timings.parse_ms ?? "לא נמדד"}</dd>
+                <dt>מיפוי והכנת אצווה</dt><dd>{summary.timings.map_prepare_ms ?? "לא נמדד"}</dd>
+                <dt>שלב מסד הנתונים</dt><dd>{summary.timings.database_phase_ms ?? "לא נמדד"}</dd>
+                <dt>סה"כ שרת כולל Commit</dt><dd>{summary.timings.server_total_ms ?? "לא נמדד"}</dd>
+                <dt>זמן בקשה בדפדפן כולל תקשורת ושרת</dt><dd>{summary.browserTransportMs ?? "לא נמדד"}</dd>
+                <dt>מפתיחת הקליטה ועד להצגת תיק הלקוח</dt>
+                <dd>{typeof summary.navigationStartedAt === "number" ? Math.round(performance.now() - summary.navigationStartedAt) : "לא נמדד"}</dd>
+              </dl>
+              <p>זמן בקשת הדפדפן כולל העלאה, תקשורת ועיבוד. זמן העלאת הרשת לבדו לא הופרד.</p>
+            </details>}
           </div>;
         })()}
         <p className="professional-workspace__sub">טבלת עבודה אחת: בחירת רכיבים, בדיקת התאמות ותיקון נתוני אמת.</p>

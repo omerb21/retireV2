@@ -116,6 +116,73 @@ def _reported_total(yitrot, tags, paths, diagnostics, name):
     return result
 
 
+def _reported_product_totals(yitrot, diagnostics):
+    """Keep savings and redemption values as separate financial source facts.
+
+    The canonical reported_product_total prefers reported accumulated savings,
+    falling back to redemption only when no savings balance was reported.
+    Different field types must never be added or treated as duplicate aliases.
+    Repeated contradictory values of the SAME tag in one row remain invalid.
+    """
+    savings = []
+    redemptions = []
+    for current in yitrot:
+        for row_number, row in enumerate(current.findall("./PerutYitrot"), start=1):
+            accumulated = _direct_money(
+                row, ["TOTAL-CHISACHON-MTZBR"], diagnostics, "reported_product_total"
+            )
+            redemption = _direct_money(
+                row, ["TOTAL-ERKEI-PIDION"], diagnostics, "reported_redemption_total"
+            )
+            if accumulated is not None:
+                savings.append(accumulated)
+            if redemption is not None:
+                redemptions.append(redemption)
+            # Preserve both per-row source facts even when equal. Never sum
+            # these two measures together to form the account total.
+            _source_fact(
+                diagnostics, None if accumulated is None else str(accumulated),
+                None, "PerutYitrot/TOTAL-CHISACHON-MTZBR",
+                field="reported_accumulated_savings", applied=False,
+            )
+            _source_fact(
+                diagnostics, None if redemption is None else str(redemption),
+                None, "PerutYitrot/TOTAL-ERKEI-PIDION",
+                field="reported_redemption_total", applied=False,
+            )
+            if (accumulated is not None and redemption is not None
+                    and accumulated != redemption):
+                diagnostics.append({
+                    "code": "reported_total_row_difference",
+                    "row": row_number,
+                    "accumulated_savings": format(accumulated, ".2f"),
+                    "redemption_value": format(redemption, ".2f"),
+                })
+
+    accumulated_total = sum(savings, Decimal("0.00")) if savings else None
+    redemption_total = sum(redemptions, Decimal("0.00")) if redemptions else None
+    selected = accumulated_total if accumulated_total is not None else redemption_total
+    diagnostics.append({
+        "code": "reported_total_sources",
+        "accumulated_savings": None if accumulated_total is None else format(accumulated_total, ".2f"),
+        "redemption_value": None if redemption_total is None else format(redemption_total, ".2f"),
+        "selected_basis": "accumulated_savings" if accumulated_total is not None
+                          else "redemption_value" if redemption_total is not None else None,
+    })
+    if (accumulated_total is not None and redemption_total is not None
+            and accumulated_total != redemption_total):
+        diagnostics.append({
+            "code": "reported_total_mismatch",
+            "accumulated_savings": format(accumulated_total, ".2f"),
+            "redemption_value": format(redemption_total, ".2f"),
+        })
+    _source_fact(
+        diagnostics, None if selected is None else str(selected), None,
+        "current_reported_total", field="reported_product_total",
+    )
+    return selected
+
+
 def _product_type(node, parents, diagnostics):
     direct = _one(node, {"SUG-MUTZAR"}, diagnostics, "product_type")
     current = parents.get(node)
@@ -255,7 +322,7 @@ def _parse_source(raw: bytes) -> list[dict]:
             start_date=_date(field(["TAARICH-TCHILAT-HAFRASHA", "TAARICH-TCHILA", "TAARICH-HITZTARFUT-RISHON", "TAARICH-HITZTARFUT"], "start_date")),
             statement_date=_date(field(["TAARICH-NECHONUT-YITROT", "TAARICH-YITROT", "TAARICH-NECHONUT"], "statement_date")),
             historical_employers=_historical_employers(node, parents),
-            reported_product_total=_reported_total(yitrot, ["TOTAL-CHISACHON-MTZBR", "TOTAL-ERKEI-PIDION"], ["./PerutYitrot"], diagnostics, "reported_product_total"),
+            reported_product_total=_reported_product_totals(yitrot, diagnostics),
             reported_rewards_total=_reported_total(yitrot, ["YITRAT-KASPEY-TAGMULIM"], ["./NesilutTag"], diagnostics, "reported_rewards_total"),
             reported_severance_total=_reported_total(yitrot, ["YITRAT-PITZUIM"], [".", "./NesilutTag"], diagnostics, "reported_severance_total"),
         )

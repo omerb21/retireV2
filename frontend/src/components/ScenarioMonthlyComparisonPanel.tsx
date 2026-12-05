@@ -3,6 +3,8 @@ import type { ScenarioDraft } from "../api/scenarioDraftsApi";
 import {
   readScenarioMonthlyComparison, saveScenarioPensionPriceBasis, type ScenarioMonthlyComparison,
 } from "../api/scenarioStage6Api";
+import { HebrewMonthInput } from "./HebrewMonthInput";
+import { formatIsoDate, formatIsoMonth } from "../utils/dateFormat";
 
 interface Props { clientId: number; scenarios: ScenarioDraft[] }
 const HASH = /^[0-9a-f]{64}$/;
@@ -218,10 +220,10 @@ export function ScenarioMonthlyComparisonPanel({ clientId, scenarios }: Props) {
         onChange={event => invalidate(() => setScenarioB(event.target.value))}>
         {available.map(item => <option key={item.scenario_id} value={item.scenario_id}>{item.name} — גרסה {item.version}</option>)}
       </select></label>
-      <label>חודש התחלה <input type="month" value={startMonth} disabled={busy}
-        onChange={event => invalidate(() => setStartMonth(event.target.value))}/></label>
-      <label>חודש סיום <input type="month" value={endMonth} disabled={busy}
-        onChange={event => invalidate(() => setEndMonth(event.target.value))}/></label>
+      <label>חודש התחלה <HebrewMonthInput value={startMonth} disabled={busy}
+        onChange={value => invalidate(() => setStartMonth(value))}/></label>
+      <label>חודש סיום <HebrewMonthInput value={endMonth} disabled={busy}
+        onChange={value => invalidate(() => setEndMonth(value))}/></label>
     </div>
     {scenarioA === scenarioB && <p role="alert">יש לבחור שתי חלופות שונות של אותו לקוח.</p>}
     <button type="button" disabled={busy || !!savingBasis || scenarioA === scenarioB || !startMonth || !endMonth}
@@ -245,7 +247,7 @@ export function ScenarioMonthlyComparisonPanel({ clientId, scenarios }: Props) {
         <thead><tr><th>חודש</th><th>{aName} — ברוטו</th><th>{bName} — ברוטו</th>
           <th>הפרש ב׳ פחות א׳</th><th>מייצגת {aName}</th><th>מייצגת {bName}</th><th>יעד ברוטו</th><th>{aName} מול יעד</th><th>{bName} מול יעד</th><th>שינוי במקורות</th><th>סטטוס</th></tr></thead>
         <tbody>{result.monthly_rows.map(row => <tr key={row.month}>
-          <td>{row.month}</td>
+          <td>{formatIsoMonth(row.month)}</td>
           <td>{row.scenario_a_gross_income_ils === null ? "לא זמין" : `${row.scenario_a_gross_income_ils} ₪`}</td>
           <td>{row.scenario_b_gross_income_ils === null ? "לא זמין" : `${row.scenario_b_gross_income_ils} ₪`}</td>
           <td>{row.scenario_b_minus_a_gross_ils === null ? "לא זמין" : `${row.scenario_b_minus_a_gross_ils} ₪`}</td>
@@ -264,13 +266,13 @@ export function ScenarioMonthlyComparisonPanel({ clientId, scenarios }: Props) {
               : "תקין"}</td>
         </tr>)}</tbody>
       </table></div>
-      <p>יעד: {result.target.monthly_amount_ils ?? "לא זמין"} ₪; בסיס {result.target.price_basis ?? "לא ידוע"}; מועד יעד {result.target.retirement_target_date ?? "לא ידוע"}.</p>
+      <p>יעד: {result.target.monthly_amount_ils ?? "לא זמין"} ₪; בסיס {result.target.price_basis ?? "לא ידוע"}; מועד יעד {formatIsoDate(result.target.retirement_target_date) || "לא ידוע"}.</p>
       <details><summary>בסיסי מחירים ומועדי ייחוס של מקורות ההכנסה</summary>
         {([result.scenario_a, result.scenario_b] as const).map((scenario, index) =>
           <section key={scenario.scenario_id}><h4>חלופה {index === 0 ? "א׳" : "ב׳"}</h4><ul>
             {scenario.sources.map(source => <li key={source.source_id}>
               <bdi>{source.source_id}</bdi>: בסיס <bdi>{source.price_basis ?? "לא ידוע"}</bdi>;
-              מועד מקור <bdi>{source.source_reference_date ?? "לא ידוע"}</bdi>;
+              מועד מקור <bdi>{formatIsoDate(source.source_reference_date) || "לא ידוע"}</bdi>;
               מצב מקור {source.source_state === "READY" ? "כשיר לתזרים, לא בהכרח להשוואה ליעד" : "חסום"}
               {source.source_kind === "CALCULATED_PENSION" && source.source_state === "READY" && <>
                 <p>הכרעה מקצועית: {result.scenario_price_decisions?.find(row => row.source_id === source.source_id)?.price_basis ?? "טרם הוזנה"}.

@@ -8,9 +8,10 @@ type Props = {
   required?: boolean;
   disabled?: boolean;
   ariaLabel?: string;
+  min?: string;
 };
 
-export function HebrewDateInput({ id, value, onChange, required, disabled, ariaLabel }: Props) {
+export function HebrewDateInput({ id, value, onChange, required, disabled, ariaLabel, min }: Props) {
   const [display, setDisplay] = useState(() => formatIsoDate(value));
   const [invalid, setInvalid] = useState(false);
   useEffect(() => { setDisplay(formatIsoDate(value)); setInvalid(false); }, [value]);
@@ -24,11 +25,14 @@ export function HebrewDateInput({ id, value, onChange, required, disabled, ariaL
           setInvalid(false); onChange(""); return;
         }
         const iso = parseHebrewDate(next);
-        event.currentTarget.setCustomValidity(iso === null
-          ? "תאריך לא תקין. יש להזין בתבנית DD/MM/YYYY." : "");
-        setInvalid(iso === null);
-        if (iso !== null) onChange(iso);
+        const tooEarly = iso !== null && min !== undefined && iso < min;
+        const message = iso === null ? "תאריך לא תקין. יש להזין בתבנית DD/MM/YYYY."
+          : tooEarly ? "התאריך מוקדם מהמועד המותר." : "";
+        event.currentTarget.setCustomValidity(message);
+        setInvalid(iso === null || tooEarly);
+        if (iso !== null && !tooEarly) onChange(iso);
       }} />
-    {invalid ? <span role="alert">תאריך לא תקין. יש להזין בתבנית DD/MM/YYYY.</span> : null}
+    {invalid ? <span role="alert">{display && parseHebrewDate(display) !== null && min
+      ? "התאריך מוקדם מהמועד המותר." : "תאריך לא תקין. יש להזין בתבנית DD/MM/YYYY."}</span> : null}
   </span>;
 }

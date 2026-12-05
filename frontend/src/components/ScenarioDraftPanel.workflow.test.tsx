@@ -100,7 +100,7 @@ it("distinguishes a pension target from an unverified institutional factor effec
   });
   render(<ScenarioDraftPanel clientId={1} products={products} />);
   expect(await screen.findByText("תאריך התחולה המוסדי של מקדם הקצבה לא אומת.")).toBeTruthy();
-  expect(screen.getByText(/מועד יעד הקצבה שאליו הותאם המקדם בתרחיש: 2027-01-01/)).toBeTruthy();
+  expect(screen.getByText(/מועד יעד הקצבה שאליו הותאם המקדם בתרחיש: 01\/01\/2027/)).toBeTruthy();
   expect(screen.getByText(/לא חושבו מס או נטו/)).toBeTruthy();
 });
 

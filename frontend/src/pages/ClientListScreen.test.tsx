@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -61,8 +61,10 @@ describe("ClientListScreen", () => {
     expect(screen.getByRole("table")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "מצב תיק" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "זיהוי מקצועי" })).toBeInTheDocument();
-    expect(screen.getByText("התיק נוצר")).toBeInTheDocument();
-    expect(screen.getByText("זוהה מקצועית")).toBeInTheDocument();
+    const clientRow = screen.getByText("Jane Doe").closest("tr");
+    expect(clientRow).not.toBeNull();
+    expect(within(clientRow!).getByText("התיק נוצר")).toBeInTheDocument();
+    expect(within(clientRow!).getByText("זוהה מקצועית")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "פתיחת תיק חדש" })).toHaveAttribute("href", "/clients/new");
   });
 

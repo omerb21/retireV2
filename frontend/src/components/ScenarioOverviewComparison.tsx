@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatIsoDate } from "../utils/dateFormat";
-import { HebrewDateInput } from "./HebrewDateInput";
+import { HebrewMonthInput } from "./HebrewMonthInput";
 import { readCalculationAdmission, type CalculationAdmissionEvidence, type ScenarioDraft } from "../api/scenarioDraftsApi";
 import { readScenarioMonthlyCashflow, readScenarioPensionAggregate, readWorkflowFinancialEvidence, type WorkflowFinancialEvidence, type ScenarioMonthlyCashflow, type ScenarioPensionAggregate } from "../api/scenarioStage6Api";
 
@@ -150,9 +150,10 @@ export function ScenarioOverviewComparison({ clientId, scenarios }: Props) {
     <h3>השוואה מרכזית של חלופות</h3>
     <p>ההשוואה נעשית לפי חלופה וגרסה. הנתון החודשי המייצג מוצג רק לחודש שנבחר ושהתקבל במלואו ממנגנון החישוב.</p>
     <label>חודש להשוואת הכנסות ברוטו
-      <HebrewDateInput value={month ? month + "-01" : ""}
-        onChange={isoDate => setMonth(isoDate ? isoDate.slice(0, 7) : "")} />
-      <small>יש להזין תאריך בפורמט DD/MM/YYYY. ההשוואה היא לכל החודש שנבחר.</small>
+      <HebrewMonthInput value={month}
+        ariaLabel="חודש להשוואת הכנסות ברוטו"
+        onChange={setMonth} />
+      <small>יש להזין חודש בפורמט MM/YYYY. לא נוסף יום מלאכותי לנתון החודשי.</small>
     </label>
     <p>גיל הפרישה מחושב ממועד החלופה ותאריך הלידה, ולא מהתכנון הכללי בתיק.</p>
     {loading && <p role="status">בודק תוצאות כשירות לחלופות...</p>}

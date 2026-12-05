@@ -55,7 +55,7 @@ describe("App", () => {
 
     expect(screen.getByText("מערכת תכנון פרישה")).toBeInTheDocument();
     expect(screen.getByText("מערכת תכנון פרישה").closest("div")).toHaveAttribute("dir", "rtl");
-    expect(await screen.findByRole("heading", { name: "רשימת לקוחות" })).toBeInTheDocument();
     expect(await screen.findByText("Jane Doe")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "רשימת לקוחות" })).toBeInTheDocument();
   });
 });

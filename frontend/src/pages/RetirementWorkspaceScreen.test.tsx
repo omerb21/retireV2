@@ -33,7 +33,13 @@ vi.mock("./PlannerAssumptionsSection", () => ({
 vi.mock("../api/clientsApi", () => ({
   getClient: vi.fn(), getClientProfile: vi.fn(), updateClientCase: vi.fn(), updateClientProfile: vi.fn(),
   getEmploymentRecords: vi.fn(), getGrants: vi.fn(), getActualCapitalizations: vi.fn(),
-  getCapitalAssets: vi.fn(), getRecurringIncomes: vi.fn(), getRecurringExpenses: vi.fn(), updateEmploymentRecord: vi.fn(), createEmploymentRecord: vi.fn(), createHistoricalEmploymentSettlement: vi.fn(), updateGrant: vi.fn(), createGrantForEmployment: vi.fn(), linkGrantToEmployment: vi.fn(),
+  getCapitalAssets: vi.fn(), getRecurringIncomes: vi.fn(), getRecurringExpenses: vi.fn(),
+  getRetirementTimingWorkIntentions: vi.fn(),
+  createCapitalAsset: vi.fn(), updateCapitalAsset: vi.fn(), archiveCapitalAsset: vi.fn(),
+  createRecurringIncome: vi.fn(), updateRecurringIncome: vi.fn(), archiveRecurringIncome: vi.fn(),
+  createRecurringExpense: vi.fn(), updateRecurringExpense: vi.fn(), archiveRecurringExpense: vi.fn(),
+  createRetirementTimingWorkIntention: vi.fn(), updateRetirementTimingWorkIntention: vi.fn(),
+  updateEmploymentRecord: vi.fn(), createEmploymentRecord: vi.fn(), createHistoricalEmploymentSettlement: vi.fn(), updateGrant: vi.fn(), createGrantForEmployment: vi.fn(), linkGrantToEmployment: vi.fn(),
 }));
 vi.mock("../api/pensionProductsApi", () => ({
   listPensionProducts: vi.fn(),
@@ -355,25 +361,16 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     expect(note).not.toHaveTextContent("PKG02");
   });
 
-  it("uses workspace employment editing and labels legacy grant fallback explicitly", async () => {
+  it("keeps supplementary editing in the central workspace without legacy navigation", async () => {
     open();
     await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
     fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
     await screen.findByRole("heading", { name: "רשומות תעסוקה (0)" });
     expect(screen.queryByRole("link", { name: "פתיחת עריכה: רשומות תעסוקה" })).not.toBeInTheDocument();
     expect(screen.getByText(/עריכת תקופות תעסוקה והתחשבנות מתבצעת כאן/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "פעולות מענקים נוספות בממשק הוותיק" }))
-      .toHaveAttribute("href", "/clients/1/grants");
-    const expected = [
-      ["היוונים בפועל", "/clients/1/actual-capitalizations"],
-      ["נכסי הון", "/clients/1/planning-input"],
-      ["הכנסות נוספות", "/clients/1/planning-input"],
-      ["הוצאות שוטפות", "/clients/1/planning-input"],
-    ];
-    for (const [label, destination] of expected) {
-      expect(screen.getByRole("link", { name: "פתיחת עריכה: " + label }))
-        .toHaveAttribute("href", destination);
-    }
+    expect(screen.getByText(/תיקון מענקים מתוך הרשימה/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /ממשק הוותיק|פתיחת עריכה:/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/הוספה ועריכה של נתונים בקטגוריה זו זמינות כאן/)).toHaveLength(4);
     expect(savePensionProduct).not.toHaveBeenCalled();
   });
 

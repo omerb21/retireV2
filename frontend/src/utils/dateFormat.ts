@@ -1,5 +1,7 @@
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const HEBREW_DATE = /^(\d{2})\/(\d{2})\/(\d{4})$/;
+const ISO_MONTH = /^(\d{4})-(\d{2})$/;
+const HEBREW_MONTH = /^(\d{2})\/(\d{4})$/;
 
 function validDate(year: number, month: number, day: number): boolean {
   const value = new Date(Date.UTC(year, month - 1, day));
@@ -24,6 +26,23 @@ export function parseHebrewDate(value: string, nullable = true): string | null {
   const [, day, month, year] = match;
   if (!validDate(Number(year), Number(month), Number(day))) return null;
   return `${year}-${month}-${day}`;
+}
+
+export function formatIsoMonth(value: string | null | undefined): string {
+  if (!value) return "";
+  const match = ISO_MONTH.exec(value);
+  if (!match) return value;
+  const [, year, month] = match;
+  return Number(month) >= 1 && Number(month) <= 12 ? `${month}/${year}` : value;
+}
+
+export function parseHebrewMonth(value: string, nullable = true): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return nullable ? null : "";
+  const match = HEBREW_MONTH.exec(trimmed);
+  if (!match) return null;
+  const [, month, year] = match;
+  return Number(month) >= 1 && Number(month) <= 12 ? `${year}-${month}` : null;
 }
 
 export function formatIsoTimestamp(value: string | null | undefined): string {

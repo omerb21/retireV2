@@ -55,8 +55,8 @@ function result(overrides: Partial<ScenarioMonthlyComparison> = {}): ScenarioMon
 
 async function submit() {
   await act(async () => {
-    fireEvent.change(screen.getByLabelText("חודש התחלה"), { target: { value: "2030-01" } });
-    fireEvent.change(screen.getByLabelText("חודש סיום"), { target: { value: "2030-02" } });
+    fireEvent.change(screen.getByLabelText("חודש התחלה"), { target: { value: "01/2030" } });
+    fireEvent.change(screen.getByLabelText("חודש סיום"), { target: { value: "02/2030" } });
     fireEvent.click(screen.getByRole("button", { name: "השווה תזרים חודשי" }));
     await Promise.resolve();
   });

@@ -168,7 +168,7 @@ def main() -> None:
             expect(page.get_by_label("החלטות פיצויים מתוך טבלת המוצרים")).to_be_visible()
             page.get_by_label("החלטה בחלופה").select_option("PLANNED_WITHDRAWAL")
             page.get_by_label("סכום משיכה מתוכנן").fill("40.00")
-            page.get_by_label("מועד משיכה מתוכנן").fill("2027-02-04")
+            page.get_by_label("מועד משיכה מתוכנן").fill("04/02/2027")
             page.get_by_role("button", name="שמור החלטות פיצויים בחלופה").click()
             expect(page.get_by_text("בחירה שמורה - תכנון בלבד")).to_be_visible()
             capture(page, "06b-inline-severance.png")

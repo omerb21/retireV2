@@ -70,12 +70,13 @@ it("loads source facts, saves nonbinding choices with scenario CAS, and shows sa
   fireEvent.change(choices[0], { target: { value: "PLANNED_WITHDRAWAL" } });
   fireEvent.change(choices[1], { target: { value: "PLANNED_SEVERANCE_CONTINUITY" } });
   fireEvent.change(screen.getByLabelText("מועד משיכה מתוכנן"), {
-    target: { value: "2028-01-15" },
+    target: { value: "15/01/2028" },
   });
-  const amounts = screen.getAllByRole("textbox");
-  expect((amounts[0] as HTMLInputElement).disabled).toBe(false);
-  fireEvent.change(amounts[0], { target: { value: "100.00" } });
-  fireEvent.change(amounts[1], { target: { value: "100.00" } });
+  const withdrawalAmount = screen.getByLabelText(/סכום משיכה מתוכנן/) as HTMLInputElement;
+  const continuityAmount = screen.getByLabelText(/סכום מתוכנן/) as HTMLInputElement;
+  expect(withdrawalAmount.disabled).toBe(false);
+  fireEvent.change(withdrawalAmount, { target: { value: "100.00" } });
+  fireEvent.change(continuityAmount, { target: { value: "100.00" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור החלטות פיצויים בחלופה" }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(
     7, "scenario-A", 3, expect.arrayContaining([
@@ -143,9 +144,9 @@ it.each([
   const selectors = screen.getAllByRole("combobox");
   fireEvent.change(selectors[1], { target: { value: "PLANNED_WITHDRAWAL" } });
   fireEvent.change(screen.getByLabelText("מועד משיכה מתוכנן"), {
-    target: { value: "2028-01-15" },
+    target: { value: "15/01/2028" },
   });
-  const amount = screen.getByRole("textbox") as HTMLInputElement;
+  const amount = screen.getByLabelText(/סכום משיכה מתוכנן/) as HTMLInputElement;
   fireEvent.change(amount, { target: { value: typed } });
   expect(amount.value).toBe(typed);
   fireEvent.click(screen.getByRole("button", { name: "שמור החלטות פיצויים בחלופה" }));

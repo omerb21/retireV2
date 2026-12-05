@@ -139,7 +139,7 @@ it("allows cross-program multiple-cell planning without a whole-column button", 
 
 it("exposes and selects the furthest of all eleven RTL columns", async () => {
   const onApply = vi.fn().mockResolvedValue(true);
-  const last = PORTFOLIO_COMPONENT_COLUMNS.at(-1)!;
+  const last = PORTFOLIO_COMPONENT_COLUMNS[PORTFOLIO_COMPONENT_COLUMNS.length - 1];
   const p = product("p1", "Program A", { [last[0]]: "150.00" });
   render(<ScenarioConversionMatrix products={[p]} scenario={scenario}
     disabled={false} busy={false} onApply={onApply} />);

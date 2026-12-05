@@ -430,7 +430,6 @@ export function ScenarioDraftPanel({
         {item.name}{item.status === "archived" ? " (בארכיון)" : ""}
       </button>)}
     </div>}
-}
     {view === "results" && <ScenarioOverviewComparison clientId={clientId} scenarios={visibleDrafts} retirementAge={retirementAge}/>}
     {active && <div>
       {view === "planning" && <form onSubmit={event => { event.preventDefault(); if (busy) return; setBusy(true); setError(null); void setScenarioRetirementDate(clientId, active, retirementDateInput || null).then(() => reload(active.scenario_id)).catch(cause => setError(cause instanceof Error ? cause.message : "לא ניתן לשמור מועד פרישה.")).finally(() => setBusy(false)); }}>

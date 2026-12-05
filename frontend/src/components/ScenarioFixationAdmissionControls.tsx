@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { FixationAdmissionControls, CollectionState } from "../api/scenarioFixationProfessionalReviewApi";
+import { HebrewDateInput } from "./HebrewDateInput";
 
 interface Props {
   value: FixationAdmissionControls | null;
@@ -144,9 +145,9 @@ export function ScenarioFixationAdmissionControls({ value, onChange, disabled }:
           ["commutation_date", "מועד היוון"],
           ["promoter_age_date", "מועד בסיס גיל"],
         ] as const).map(([key, title]) => <label key={key}>{title}
-          <input type="date" value={value.idf.input?.[key] ?? ""}
-            onChange={event => set({ ...value, idf: { ...value.idf, input: {
-              ...value.idf.input!, [key]: event.target.value,
+          <HebrewDateInput value={value.idf.input?.[key] ?? ""}
+            onChange={next => set({ ...value, idf: { ...value.idf, input: {
+              ...value.idf.input!, [key]: next,
             } } })}/>
         </label>)}
       </div>}

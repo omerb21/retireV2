@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { formatIsoDate } from "../utils/dateFormat";
 
 import {
   ApiTransportError,
@@ -217,7 +218,7 @@ export function FixationWorkspaceScreen() {
 
       <section aria-labelledby="workspace-professional-identification-heading">
         <h3 id="workspace-professional-identification-heading">זיהוי מקצועי</h3>
-        <p>תאריך לידה: {profile?.birth_date ?? client.birth_date ?? "לא נמסר"}</p>
+        <p>תאריך לידה: {formatIsoDate(profile?.birth_date ?? client.birth_date) || "לא נמסר"}</p>
         <p>אמצעי קשר: {heLabel(profile?.contact_method, "לא נמסר")}</p>
         <p>פרטי קשר: {profile?.contact_details ?? "לא נמסר"}</p>
         <p>מצב זיהוי מקצועי: {heLabel(profile?.professional_identification_status ?? client.professional_identification_status)}</p>

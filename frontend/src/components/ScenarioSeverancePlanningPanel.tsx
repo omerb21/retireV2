@@ -6,6 +6,7 @@ import {
   type SeveranceChoiceInput, type SeveranceChoiceKind, type SavedSeveranceChoice,
   type SeverancePlanningSnapshot,
 } from "../api/scenarioSeverancePlanningApi";
+import { HebrewDateInput } from "./HebrewDateInput";
 
 const OPTIONS: Array<{ value: SeveranceChoiceKind; label: string }> = [
   { value: "UNDECIDED", label: "טרם הוכרע" },
@@ -206,8 +207,8 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
               aria-invalid={invalid} />
           </label>}
           {selected?.choice === "PLANNED_WITHDRAWAL" && <label>מועד משיכה מתוכנן
-            <input type="date" value={selected.planned_date ?? ""} required disabled={!editable}
-              onChange={event => setChoices(current => current.map(item => key(item.source_kind, item.source_id) === code ? { ...item, planned_date: event.target.value || null } : item))} />
+            <HebrewDateInput value={selected.planned_date ?? ""} required disabled={!editable}
+              onChange={value => setChoices(current => current.map(item => key(item.source_kind, item.source_id) === code ? { ...item, planned_date: value || null } : item))} />
           </label>}
           {saved && <p role="status">
             {saved.state === "DRAFT_ONLY" ? "בחירה שמורה - תכנון בלבד" :

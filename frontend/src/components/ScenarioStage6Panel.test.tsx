@@ -313,7 +313,7 @@ it("shows a single-decision gross total only from a complete aggregate envelope"
   const status = await screen.findByLabelText("מצב חישוב החלופה");
   expect(status).toHaveTextContent("החישוב הושלם");
   expect(status).toHaveTextContent("סך קצבה חודשית ברוטו: 5.00 ₪");
-  expect(status).toHaveTextContent("מועד יעד 2027-09-30");
+  expect(status).toHaveTextContent("מועד יעד 30/09/2027");
   expect(status).toHaveTextContent("אינו קצבה נטו, חישוב מס, תזרים או NPV");
 });
 
@@ -646,7 +646,7 @@ it("renders a verified monthly gross cashflow with distinct known and calculated
   mock.cashflow.mockResolvedValue(cashflow());
   render(<ScenarioStage6Panel clientId={1} scenario={scenario} onSaved={vi.fn()}/>);
   await screen.findByRole("button", { name: "חשב תזרים חודשי מבוקר" });
-  fireEvent.change(screen.getByLabelText("חודש סיום התזרים"), { target: { value: "2026-10" } });
+  fireEvent.change(screen.getByLabelText("חודש סיום התזרים"), { target: { value: "10/2026" } });
   fireEvent.click(screen.getByRole("button", { name: "חשב תזרים חודשי מבוקר" }));
   await screen.findByText(/התזרים הושלם לכל החודשים/);
   expect(mock.cashflow).toHaveBeenCalledWith(1, "sc1", "2026-09", "2026-10");
@@ -666,7 +666,7 @@ it("shows a partial cashflow without presenting a misleading monthly total", asy
   };
   mock.cashflow.mockResolvedValue(partial);
   render(<ScenarioStage6Panel clientId={1} scenario={scenario} onSaved={vi.fn()}/>);
-  fireEvent.change(await screen.findByLabelText("חודש סיום התזרים"), { target: { value: "2026-10" } });
+  fireEvent.change(await screen.findByLabelText("חודש סיום התזרים"), { target: { value: "10/2026" } });
   fireEvent.click(screen.getByRole("button", { name: "חשב תזרים חודשי מבוקר" }));
   await screen.findByText(/התזרים חלקי/);
   expect(screen.getAllByText("לא זמין").length).toBeGreaterThan(0);
@@ -677,7 +677,7 @@ it("fails closed on a malformed cashflow authority fingerprint", async () => {
   mock.list.mockResolvedValue([election]);
   mock.cashflow.mockResolvedValue(cashflow({ cashflow_fingerprint: "forged" }));
   render(<ScenarioStage6Panel clientId={1} scenario={scenario} onSaved={vi.fn()}/>);
-  fireEvent.change(await screen.findByLabelText("חודש סיום התזרים"), { target: { value: "2026-10" } });
+  fireEvent.change(await screen.findByLabelText("חודש סיום התזרים"), { target: { value: "10/2026" } });
   fireEvent.click(screen.getByRole("button", { name: "חשב תזרים חודשי מבוקר" }));
   await screen.findByText("STAGE6_CASHFLOW_AUTHORITY_INCOMPLETE");
   expect(screen.queryByText("1205.00 ₪")).toBeNull();
@@ -688,7 +688,7 @@ it("drops a late cashflow after switching client and alternative generation", as
   const waiting = deferred<any>();
   mock.cashflow.mockReturnValue(waiting.promise);
   const view = render(<ScenarioStage6Panel clientId={1} scenario={scenario} onSaved={vi.fn()}/>);
-  fireEvent.change(await screen.findByLabelText("חודש סיום התזרים"), { target: { value: "2026-10" } });
+  fireEvent.change(await screen.findByLabelText("חודש סיום התזרים"), { target: { value: "10/2026" } });
   fireEvent.click(screen.getByRole("button", { name: "חשב תזרים חודשי מבוקר" }));
   view.rerender(<ScenarioStage6Panel clientId={2}
     scenario={{ ...scenario, client_id: 2, scenario_id: "sc2", version: 4 }} onSaved={vi.fn()}/>);

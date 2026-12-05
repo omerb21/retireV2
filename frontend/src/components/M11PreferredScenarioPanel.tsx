@@ -72,7 +72,7 @@ export function M11PreferredScenarioPanel({ clientId, scenarios, onChooseScenari
   const stale = !!(current && (selection?.outdated || !available.some(s =>
     s.scenario_id === current.scenario_id && s.version === current.scenario_version && s.status === "draft"
   )));
-  return <section aria-label="בחירת חלופה מועדפת M11" className="scenario-workflow">
+  return <section aria-label="בחירת חלופה מועדפת" className="scenario-workflow">
     <h3>בחירת חלופה מועדפת לתכנון</h3>
     <p className="professional-workspace__boundary">בחירה זו מתעדת את החלטת המתכנן בלבד. היא אינה מאשרת חישובים או נתונים חסרים ואינה מפיקה דוח.</p>
     {!selection && <p role="status">טוען בחירה שמורה...</p>}
@@ -90,7 +90,7 @@ export function M11PreferredScenarioPanel({ clientId, scenarios, onChooseScenari
     {selected?.decisions.some(d => d.validation_state !== "unverified") && <p role="status">
       קיימות החלטות המחייבות אימות מחודש.
     </p>}
-    <p>תוצאות חסרות או חסומות אינן מקבלות תוקף בעקבות בחירה. אין קשר מאומת לריצות M09/M10 או לתוצאות Stage 6 שמורות.</p>
+    <p>בחירת חלופה אינה מאשרת תוצאות חסרות. התוכנית תכלול רק תוצאות שניתן לשייך ולאמת לאותה חלופה ולגרסתה.</p>
     <form onSubmit={save}>
       <label>חלופה מועדפת
         <select value={selected?.scenario_id ?? ""} disabled={!selection || busy}

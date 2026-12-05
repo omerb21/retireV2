@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ScenarioDraft } from "../api/scenarioDraftsApi";
 import { ScenarioFactorAdmissionPanel } from "./ScenarioFactorAdmissionPanel";
+import { HebrewDateInput } from "./HebrewDateInput";
+import { HebrewMonthInput } from "./HebrewMonthInput";
+import { formatIsoDate, formatIsoMonth } from "../utils/dateFormat";
 import {
   listScenarioPensionElections, saveScenarioPensionElections, readScenarioGrossEstimate,
   readScenarioPensionAggregate,
@@ -509,9 +512,9 @@ export function ScenarioStage6Panel({ clientId, scenario, onSaved, autoInspectAl
             הגדר בחירת קצבה
           </button> : <>
             <label>מועד תחילת הקצבה
-              <input type="date" value={row.pension_start_date} min={decision.effective_date}
-                onChange={event => modify(row.decision_id, {
-                  pension_start_date: event.target.value, target_year: Number(event.target.value.slice(0, 4)),
+              <HebrewDateInput value={row.pension_start_date} min={decision.effective_date}
+                onChange={value => modify(row.decision_id, {
+                  pension_start_date: value, target_year: Number(value.slice(0, 4)),
                 })}/>
             </label>
             <label>בחירת שאירים
@@ -597,7 +600,7 @@ export function ScenarioStage6Panel({ clientId, scenario, onSaved, autoInspectAl
         && aggregate.comparison_basis !== null
         ? <>
           <p><strong>סך קצבה חודשית ברוטו: {aggregate.monthly_pension_gross_total_ils} ₪</strong></p>
-          <p>בסיס השוואה: ברוטו בשקלים, נומינלי ללא הצמדה; מועד יעד {aggregate.comparison_basis.retirement_target_date}; תאריך אסמכתת מקור {aggregate.comparison_basis.source_reference_date}.</p>
+          <p>בסיס השוואה: ברוטו בשקלים, נומינלי ללא הצמדה; מועד יעד {formatIsoDate(aggregate.comparison_basis.retirement_target_date)}; תאריך אסמכתת מקור {formatIsoDate(aggregate.comparison_basis.source_reference_date)}.</p>
           <p>הסכום אינו קצבה נטו, חישוב מס, תזרים או NPV.</p>
         </>
         : <p>לא מוצג סכום כולל. תוצאות תקינות, אם קיימות, מוצגות לכל החלטה בנפרד בלבד.</p>}
@@ -613,12 +616,12 @@ export function ScenarioStage6Panel({ clientId, scenario, onSaved, autoInspectAl
         אין בה מס, נטו, הצמדה, תשואה, היוון, NPV או משיכות הון.</p>
       <div className="professional-workspace__grid">
         <label>חודש תחילת התזרים
-          <input type="month" value={cashflowStartMonth} disabled={busy || dirty}
-            onChange={event => { setCashflowStartMonth(event.target.value); setCashflow(null); }} />
+          <HebrewMonthInput value={cashflowStartMonth} disabled={busy || dirty}
+            onChange={value => { setCashflowStartMonth(value); setCashflow(null); }} />
         </label>
         <label>חודש סיום התזרים
-          <input type="month" value={cashflowEndMonth} disabled={busy || dirty}
-            onChange={event => { setCashflowEndMonth(event.target.value); setCashflow(null); }} />
+          <HebrewMonthInput value={cashflowEndMonth} disabled={busy || dirty}
+            onChange={value => { setCashflowEndMonth(value); setCashflow(null); }} />
         </label>
       </div>
       <button type="button" disabled={busy || dirty || scenario.status !== "draft"
@@ -640,7 +643,7 @@ export function ScenarioStage6Panel({ clientId, scenario, onSaved, autoInspectAl
             <caption>טבלת תזרים חודשי לפי Snapshot חלופה {cashflow.scenario_version ?? "לא זמין"}</caption>
             <thead><tr><th>חודש</th><th>הכנסה ידועה</th><th>קצבה מחושבת</th><th>סך ברוטו</th><th>מקורות ומצב</th></tr></thead>
             <tbody>{cashflow.monthly_rows.map(row => <tr key={row.month}>
-              <td>{row.month}</td>
+              <td>{formatIsoMonth(row.month)}</td>
               <td>{row.known_income_subtotal_ils} ₪</td>
               <td>{row.calculated_pension_subtotal_ils} ₪</td>
               <td>{row.gross_income_total_ils === null ? "לא זמין" : `${row.gross_income_total_ils} ₪`}</td>

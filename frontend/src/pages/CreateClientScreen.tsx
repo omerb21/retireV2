@@ -1,7 +1,8 @@
 import { FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import "./ClientListScreen.css";
 
-import { ApiTransportError, createClient } from "../api/clientsApi";
+import { ApiTransportError, createClient, importClientFromClearinghouse } from "../api/clientsApi";
 
 interface FormState {
   fullName: string;
@@ -15,14 +16,18 @@ const emptyFormState: FormState = {
 
 function getSubmitErrorMessage(error: unknown): string {
   if (error instanceof ApiTransportError) {
-    return JSON.stringify(error.body, null, 2);
+    const body = error.body as {detail?: unknown} | null;
+    const detail = body?.detail;
+    if (detail && typeof detail === "object" && "message" in detail
+        && typeof detail.message === "string") return detail.message;
+    if (Array.isArray(detail)) {
+      const messages = detail.map(item =>
+        item && typeof item.msg === "string" ? item.msg : "").filter(Boolean);
+      if (messages.length) return messages.join(". ");
+    }
+    return "לא ניתן להשלים פתיחת תיק מקובץ. יש לבדוק את התאמת המסלקה ופרטי הלקוח.";
   }
-
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  return "לא ניתן ליצור את הלקוח.";
+  return error instanceof Error ? error.message : "לא ניתן ליצור את הלקוח.";
 }
 
 export function CreateClientScreen() {
@@ -31,6 +36,42 @@ export function CreateClientScreen() {
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
   const [submitErrorMessage, setSubmitErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+
+  async function handleImport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isSubmitting || !files.length) return;
+    setIsSubmitting(true);
+    setImportMessage(null);
+    try {
+      const uploadStartedAt = performance.now();
+      const result = await importClientFromClearinghouse(files);
+      const responseAt = performance.now();
+      const exceptions = result.import.diagnostics.flatMap(row =>
+        row.diagnostics.filter(item => {
+          if (!item || typeof item !== "object") return false;
+          const diagnostic = item as { unresolved?: unknown; code?: unknown };
+          return diagnostic.unresolved === true
+            || ["unmapped_layer", "ambiguous_field"].includes(String(diagnostic.code ?? ""));
+        }).map(() => row.filename));
+      navigate(`/clients/${result.client.client_id}/workspace?step=portfolio`, {
+        state: {
+          importSummary: {
+            fileCount: result.import.file_count, productCount: result.import.product_count,
+            exceptionFiles: Array.from(new Set(exceptions)),
+            timings: result.timings_ms,
+            browserTransportMs: Math.round((responseAt - uploadStartedAt) * 100) / 100,
+            navigationStartedAt: uploadStartedAt,
+          },
+        },
+      });
+    } catch (error) {
+      setImportMessage(getSubmitErrorMessage(error));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -70,11 +111,24 @@ export function CreateClientScreen() {
   }
 
   return (
-    <section>
-      <h2>יצירת לקוח</h2>
-      <p>
-        <Link to="/clients">ביטול וחזרה לרשימה</Link>
-      </p>
+    <section dir="rtl" className="client-create">
+      <header className="client-create__header"><h2>פתיחת תיק חדש</h2><Link to="/clients">חזרה לרשימת הלקוחות</Link></header>
+      <div className="client-create__options"><details open className="client-create__option">
+        <summary>פתיחת תיק מקובצי מסלקה</summary>
+        <summary>פתיחת תיק מקובץ מסלקה</summary>
+        <p>הקבצים ייבדקו לפני יצירת תיק. אם הזהות אינה חד-משמעית, לא ייווצר תיק ולא תיקלט יתרה.</p>
+        <form onSubmit={handleImport}>
+          <label>בחירת קובצי מסלקה (XML)
+            <input type="file" accept=".xml,.dat" multiple disabled={isSubmitting} aria-label="בחר קובצי מסלקה"
+              onChange={event => setFiles(Array.from(event.target.files ?? []))}/>
+          </label>
+          <p>{files.length ? `נבחרו ${files.length} קבצים` : "לא נבחרו קבצים"}</p>
+          <button type="submit" disabled={isSubmitting || !files.length}>{isSubmitting ? "בודק וקולט..." : "פתח תיק וקלוט את המוצרים"}</button>
+        </form>
+        {importMessage && <p role="alert">{importMessage}</p>}
+      </details>
+      <section className="client-create__option" aria-label="פתיחה ידנית">
+      <h3>פתיחה ידנית</h3>
       <form onSubmit={handleSubmit}>
         <p>
           <label htmlFor="fullName">
@@ -113,6 +167,7 @@ export function CreateClientScreen() {
           </button>
         </p>
       </form>
+      </section></div>
     </section>
   );
 }

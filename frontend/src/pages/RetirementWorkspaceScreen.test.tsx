@@ -33,7 +33,13 @@ vi.mock("./PlannerAssumptionsSection", () => ({
 vi.mock("../api/clientsApi", () => ({
   getClient: vi.fn(), getClientProfile: vi.fn(), updateClientCase: vi.fn(), updateClientProfile: vi.fn(),
   getEmploymentRecords: vi.fn(), getGrants: vi.fn(), getActualCapitalizations: vi.fn(),
-  getCapitalAssets: vi.fn(), getRecurringIncomes: vi.fn(), getRecurringExpenses: vi.fn(), updateEmploymentRecord: vi.fn(), createEmploymentRecord: vi.fn(), createHistoricalEmploymentSettlement: vi.fn(), updateGrant: vi.fn(), createGrantForEmployment: vi.fn(), linkGrantToEmployment: vi.fn(),
+  getCapitalAssets: vi.fn(), getRecurringIncomes: vi.fn(), getRecurringExpenses: vi.fn(),
+  getRetirementTimingWorkIntentions: vi.fn(),
+  createCapitalAsset: vi.fn(), updateCapitalAsset: vi.fn(), archiveCapitalAsset: vi.fn(),
+  createRecurringIncome: vi.fn(), updateRecurringIncome: vi.fn(), archiveRecurringIncome: vi.fn(),
+  createRecurringExpense: vi.fn(), updateRecurringExpense: vi.fn(), archiveRecurringExpense: vi.fn(),
+  createRetirementTimingWorkIntention: vi.fn(), updateRetirementTimingWorkIntention: vi.fn(),
+  updateEmploymentRecord: vi.fn(), createEmploymentRecord: vi.fn(), createHistoricalEmploymentSettlement: vi.fn(), updateGrant: vi.fn(), createGrantForEmployment: vi.fn(), linkGrantToEmployment: vi.fn(),
 }));
 vi.mock("../api/pensionProductsApi", () => ({
   listPensionProducts: vi.fn(),
@@ -176,9 +182,8 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     }]);
     open();
     const ledger = await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
-    expect(within(ledger).getByRole("alert")).toHaveTextContent("יתרה לא ממופה");
-    expect(within(ledger).getByText(/נדרש בירור/)).toBeInTheDocument();
-    expect(within(ledger).getByRole("columnheader", { name: "מצב מקור וקליטה" })).toBeInTheDocument();
+    expect(within(ledger).queryByRole("columnheader", { name: "מצב מקור וקליטה" })).toBeNull();
+    expect(screen.getByRole("region", { name: "פערי מיפוי ונתוני מקור" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "הצג רק פערי התאמה" }));
     expect(within(ledger).getByText("קרן פנסיה א")).toBeInTheDocument();
     expect(savePensionProduct).not.toHaveBeenCalled();
@@ -206,12 +211,12 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     });
     open();
     await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
-    fireEvent.click(screen.getByRole("button", { name: "1. לקוח ותיק" }));
+    fireEvent.click(screen.getByRole("button", { name: "1. תיק לקוח" }));
     expect(screen.getByRole("region", { name: "פרטי הלקוח ותכנון פרישה" })).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "מגדר" }), { target: { value: "זכר" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "מגדר" }), { target: { value: "male" } });
     fireEvent.click(screen.getByRole("button", { name: "שמירת פרטי תיק" }));
     await waitFor(() => expect(updateClientCase).toHaveBeenCalledWith(1, expect.objectContaining({
-      gender: "זכר", id_number: "000000001"
+      gender: "male", id_number: "000000001"
     })));
     expect(await screen.findByText("פרטי תיק הפרישה נשמרו.")).toBeInTheDocument();
   });
@@ -345,36 +350,27 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     expect(savePensionProduct).not.toHaveBeenCalled();
   });
 
-  it("describes atomic CAS only for the four supported supplementary fact types", async () => {
+  it("explains write-conflict safety without displaying internal codes", async () => {
     open();
     await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
     fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
     const note = screen.getByRole("note");
-    expect(note).toHaveTextContent("שמירת היוונים בפועל, נכסי הון, הכנסות והוצאות שוטפות מוגנת בבקרת גרסה אטומית");
-    expect(note).toHaveTextContent("במקרה של התנגשות השמירה נדחית");
-    expect(note).toHaveTextContent("ההגנה חלה על פעולות אלו בלבד");
-    expect(note).not.toHaveTextContent("לא CAS אטומי");
+    expect(note).toHaveTextContent("שמירת נתונים מוגנת מפני דריסת שינויים");
+    expect(note).toHaveTextContent("תתבקש לרענן ולבדוק אותו לפני שמירה");
+    expect(note).not.toHaveTextContent("CAS");
+    expect(note).not.toHaveTextContent("PKG02");
   });
 
-  it("uses workspace employment editing and labels legacy grant fallback explicitly", async () => {
+  it("keeps supplementary editing in the central workspace without legacy navigation", async () => {
     open();
     await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
     fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
     await screen.findByRole("heading", { name: "רשומות תעסוקה (0)" });
     expect(screen.queryByRole("link", { name: "פתיחת עריכה: רשומות תעסוקה" })).not.toBeInTheDocument();
     expect(screen.getByText(/עריכת תקופות תעסוקה והתחשבנות מתבצעת כאן/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "פעולות מענקים נוספות בממשק הוותיק" }))
-      .toHaveAttribute("href", "/clients/1/grants");
-    const expected = [
-      ["היוונים בפועל", "/clients/1/actual-capitalizations"],
-      ["נכסי הון", "/clients/1/planning-input"],
-      ["הכנסות נוספות", "/clients/1/planning-input"],
-      ["הוצאות שוטפות", "/clients/1/planning-input"],
-    ];
-    for (const [label, destination] of expected) {
-      expect(screen.getByRole("link", { name: "פתיחת עריכה: " + label }))
-        .toHaveAttribute("href", destination);
-    }
+    expect(screen.getByText(/תיקון מענקים מתוך הרשימה/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /ממשק הוותיק|פתיחת עריכה:/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/הוספה ועריכה של נתונים בקטגוריה זו זמינות כאן/)).toHaveLength(4);
     expect(savePensionProduct).not.toHaveBeenCalled();
   });
 
@@ -410,7 +406,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
     await screen.findByText("מעסיק");
     fireEvent.click(screen.getByRole("button", { name: "תקן רשומת תעסוקה" }));
-    fireEvent.change(within(screen.getByRole("button", { name: "שמור תיקון תעסוקה" }).closest("form")!).getByLabelText("תאריך סיום"), { target: { value: "2019-01-01" } });
+    fireEvent.change(within(screen.getByRole("button", { name: "שמור תיקון תעסוקה" }).closest("form")!).getByLabelText("תאריך סיום"), { target: { value: "01/01/2019" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור תיקון תעסוקה" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("תאריך הסיום");
     expect(updateEmploymentRecord).not.toHaveBeenCalled();
@@ -525,11 +521,11 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
     fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
     await screen.findByRole("heading", { name: "מענקים (0)" });
-    const filter = screen.getByRole("navigation", { name: "סינון נתונים משלימים" });
-    fireEvent.click(within(filter).getByRole("button", { name: "מענקים (0)" }));
+    const filter = screen.getByRole("combobox", { name: "קטגוריית נתונים משלימים" });
+    fireEvent.change(filter, { target: { value: "1" } });
     expect(screen.getByRole("heading", { name: "מענקים (0)" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "רשומות תעסוקה (0)" })).toBeNull();
-    fireEvent.click(within(filter).getByRole("button", { name: "כל הנתונים" }));
+    fireEvent.change(filter, { target: { value: "all" } });
     expect(screen.getByRole("heading", { name: "רשומות תעסוקה (0)" })).toBeInTheDocument();
     expect(updateGrant).not.toHaveBeenCalled();
     expect(updateEmploymentRecord).not.toHaveBeenCalled();
@@ -544,13 +540,13 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
     fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
     await screen.findByRole("heading", { name: "רשומות תעסוקה (1)" });
-    const filters = screen.getByRole("navigation", { name: "סינון נתונים משלימים" });
-    fireEvent.click(within(filters).getByRole("button", { name: "רשומות תעסוקה (1)" }));
+    const filters = screen.getByRole("combobox", { name: "קטגוריית נתונים משלימים" });
+    fireEvent.change(filters, { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "תקן רשומת תעסוקה" }));
     fireEvent.change(screen.getByRole("textbox", { name: "שם מעסיק" }), { target: { value: "טיוטה" } });
-    fireEvent.click(within(filters).getByRole("button", { name: "כל הנתונים" }));
+    fireEvent.change(filters, { target: { value: "all" } });
     expect(screen.getByRole("alert")).toHaveTextContent("יש לשמור או לבטל");
-    expect(within(filters).getByRole("button", { name: "רשומות תעסוקה (1)" })).toHaveAttribute("aria-pressed", "true");
+    expect(filters).toHaveValue("0");
     expect(screen.getByRole("textbox", { name: "שם מעסיק" })).toHaveValue("טיוטה");
     expect(updateEmploymentRecord).not.toHaveBeenCalled();
   });
@@ -581,7 +577,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     await screen.findByRole("heading", { name: "רשומות תעסוקה (0)" });
     fireEvent.click(screen.getByRole("button", { name: "הוסף רשומת תעסוקה" }));
     fireEvent.change(screen.getByRole("textbox", { name: "שם מעסיק" }), { target: { value: "מעסיק חדש" } });
-    fireEvent.change(screen.getByLabelText("תאריך תחילה"), { target: { value: "2020-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך תחילה"), { target: { value: "01/01/2020" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור רשומת תעסוקה חדשה" }));
     await screen.findByRole("heading", { name: "רשומות תעסוקה (1)" });
     expect(createEmploymentRecord).toHaveBeenCalledWith(1, {
@@ -610,12 +606,12 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     await screen.findByRole("heading", { name: "רשומות תעסוקה (0)" });
     fireEvent.click(screen.getByRole("button", { name: "הוסף רשומת תעסוקה" }));
     fireEvent.change(screen.getByRole("textbox", { name: "שם מעסיק" }), { target: { value: "מעסיק היסטורי" } });
-    fireEvent.change(screen.getByLabelText("תאריך תחילה"), { target: { value: "2000-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך תחילה"), { target: { value: "01/01/2000" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "מועסק כיום" }));
-    fireEvent.change(screen.getByLabelText("תאריך סיום"), { target: { value: "2020-01-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך סיום"), { target: { value: "01/01/2020" } });
     fireEvent.change(screen.getByLabelText("מצב מענק הפיצויים הפטור"), { target: { value: "recorded" } });
     fireEvent.change(screen.getByRole("textbox", { name: "מספר תיק ניכויים" }), { target: { value: "12345" } });
-    fireEvent.change(screen.getByLabelText("מועד קבלת מענק"), { target: { value: "2020-02-01" } });
+    fireEvent.change(screen.getByLabelText("מועד קבלת מענק"), { target: { value: "01/02/2020" } });
     fireEvent.change(screen.getByRole("textbox", { name: "מענק פיצויים פטור מדווח" }), { target: { value: "1200" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור רשומת תעסוקה חדשה" }));
     await waitFor(() => expect(createHistoricalEmploymentSettlement).toHaveBeenCalledWith(1, {
@@ -643,7 +639,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     await screen.findByRole("heading", { name: "רשומות תעסוקה (1)" });
     fireEvent.click(screen.getByRole("button", { name: "הוסף מענק לתקופת העסקה" }));
     fireEvent.change(screen.getByRole("textbox", { name: "מספר תיק ניכויים" }), { target: { value: "123456789" } });
-    fireEvent.change(screen.getByLabelText("מועד קבלת מענק"), { target: { value: "2020-02-01" } });
+    fireEvent.change(screen.getByLabelText("מועד קבלת מענק"), { target: { value: "01/02/2020" } });
     fireEvent.change(screen.getByRole("textbox", { name: "סכום מענק פטור מדווח" }), { target: { value: "1200.00" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור מענק חדש" }));
     await screen.findByText(/מענק משויך: מעסיק קודם/);

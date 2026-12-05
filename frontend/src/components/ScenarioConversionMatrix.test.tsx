@@ -35,7 +35,7 @@ it("reports unsaved amounts and dates until save or cancel, including a failed s
     busy={false} onApply={onApply} onDirtyChange={onDirtyChange} />);
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
   fireEvent.change(screen.getByLabelText("סכום להמרה"), { target: { value: "42.50" } });
-  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "2029-02-03" } });
+  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "03/02/2029" } });
   expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   fireEvent.click(screen.getByRole("button", { name: "שמור המרה בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
@@ -54,7 +54,7 @@ it("shows the complete portfolio grid with one button per component and effectiv
   expect(screen.getAllByRole("columnheader")).toHaveLength(15);
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
   fireEvent.change(screen.getByLabelText("סכום להמרה"), { target: { value: "75.50" } });
-  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "2028-05-01" } });
+  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "01/05/2028" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור המרה בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
   expect(onApply).toHaveBeenCalledWith([expect.objectContaining({
@@ -64,6 +64,46 @@ it("shows the complete portfolio grid with one button per component and effectiv
   expect(p.components[second]).toBe("200.00");
 });
 
+it("saves a split with separate exact amounts and dates and leaves the residual unallocated", async () => {
+  const onApply = vi.fn().mockResolvedValue(true);
+  const p = product("p1", "Program A", { [second]: "200.00" });
+  render(<ScenarioConversionMatrix products={[p]} scenario={scenario}
+    disabled={false} busy={false} onApply={onApply} />);
+  fireEvent.click(screen.getByRole("button", {
+    name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A`,
+  }));
+  fireEvent.change(screen.getByLabelText("יעד ההמרה"), { target: { value: "split" } });
+  fireEvent.change(screen.getByLabelText("סכום לקצבה (₪)"), { target: { value: "75.50" } });
+  fireEvent.change(screen.getByLabelText("מועד תחילת קצבה מתוכנן"), { target: { value: "01/05/2028" } });
+  fireEvent.change(screen.getByLabelText("סכום לנכס הוני (₪)"), { target: { value: "44.25" } });
+  fireEvent.change(screen.getByLabelText("מועד הקצאה לנכס הוני"), { target: { value: "15/06/2029" } });
+  fireEvent.click(screen.getByRole("button", { name: "שמור פיצול בחלופה" }));
+  await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
+  expect(onApply).toHaveBeenCalledWith([
+    expect.objectContaining({ amount: "75.50", action: "pension", effective_date: "2028-05-01" }),
+    expect.objectContaining({ amount: "44.25", action: "capital_asset", effective_date: "2029-06-15" }),
+  ]);
+  expect(p.components[second]).toBe("200.00");
+});
+
+it("blocks an overallocated split before invoking the draft writer", async () => {
+  const onApply = vi.fn().mockResolvedValue(true);
+  const p = product("p1", "Program A", { [second]: "100.00" });
+  render(<ScenarioConversionMatrix products={[p]} scenario={scenario}
+    disabled={false} busy={false} onApply={onApply} />);
+  fireEvent.click(screen.getByRole("button", {
+    name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A`,
+  }));
+  fireEvent.change(screen.getByLabelText("יעד ההמרה"), { target: { value: "split" } });
+  fireEvent.change(screen.getByLabelText("סכום לקצבה (₪)"), { target: { value: "60.00" } });
+  fireEvent.change(screen.getByLabelText("מועד תחילת קצבה מתוכנן"), { target: { value: "01/05/2028" } });
+  fireEvent.change(screen.getByLabelText("סכום לנכס הוני (₪)"), { target: { value: "40.01" } });
+  fireEvent.change(screen.getByLabelText("מועד הקצאה לנכס הוני"), { target: { value: "15/06/2029" } });
+  fireEvent.click(screen.getByRole("button", { name: "שמור פיצול בחלופה" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("חורגים מהיתרה");
+  expect(onApply).not.toHaveBeenCalled();
+});
+
 it("saves an entire program with multiple components in one atomic draft call", async () => {
   const onApply = vi.fn().mockResolvedValue(true);
   const p = product("p1", "Program A", { [first]: "100.00", [second]: "200.00" });
@@ -71,7 +111,7 @@ it("saves an entire program with multiple components in one atomic draft call", 
     disabled={false} busy={false} onApply={onApply} />);
   fireEvent.click(screen.getByRole("button", { name: "המר תוכנית Program A" }));
   fireEvent.change(screen.getByLabelText("יעד ההמרה"), { target: { value: "capital_asset" } });
-  fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "2029-01-01" } });
+  fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "01/01/2029" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור 2 המרות בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
   expect(onApply.mock.calls[0][0]).toEqual([
@@ -80,18 +120,39 @@ it("saves an entire program with multiple components in one atomic draft call", 
   ]);
 });
 
-it("saves an entire column spanning two distinct programs", async () => {
+it("allows cross-program multiple-cell planning without a whole-column button", async () => {
   const onApply = vi.fn().mockResolvedValue(true);
   render(<ScenarioConversionMatrix products={[
     product("p1", "Program A", { [second]: "180.00" }),
     product("p2", "Program B", { [second]: "90.00" }),
   ]} scenario={scenario} disabled={false} busy={false} onApply={onApply} />);
-  fireEvent.click(screen.getByRole("button", { name: `המר טור ${PORTFOLIO_COMPONENT_COLUMNS[6][1]}` }));
-  fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "2030-04-02" } });
+  expect(screen.queryByRole("button", { name: `המר טור ${PORTFOLIO_COMPONENT_COLUMNS[6][1]}` })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "בחר רכיבים מרובים" }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program B` }));
+  fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "02/04/2030" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור 2 המרות בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
   expect(onApply.mock.calls[0][0].map((row: { source_product_id: string }) => row.source_product_id))
     .toEqual(["p1", "p2"]);
+});
+
+it("exposes and selects the furthest of all eleven RTL columns", async () => {
+  const onApply = vi.fn().mockResolvedValue(true);
+  const last = PORTFOLIO_COMPONENT_COLUMNS[PORTFOLIO_COMPONENT_COLUMNS.length - 1];
+  const p = product("p1", "Program A", { [last[0]]: "150.00" });
+  render(<ScenarioConversionMatrix products={[p]} scenario={scenario}
+    disabled={false} busy={false} onApply={onApply} />);
+  expect(screen.getByRole("region", { name: "טבלת יתרות לתכנון המרות" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "גלול שמאלה" })).toBeTruthy();
+  expect(screen.getAllByRole("columnheader")).toHaveLength(15);
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${last[1]} בתוכנית Program A` }));
+  fireEvent.change(screen.getByLabelText("סכום להמרה"), { target: { value: "55.00" } });
+  fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "18/03/2030" } });
+  fireEvent.click(screen.getByRole("button", { name: "שמור המרה בחלופה" }));
+  await waitFor(() => expect(onApply).toHaveBeenCalledWith([
+    expect.objectContaining({ component_code: last[0], amount: "55.00", effective_date: "2030-03-18" }),
+  ]));
 });
 
 it("blocks whole-program conversion if any positive component has no valid source ID", () => {
@@ -119,15 +180,17 @@ it("lets every component in a whole-column conversion use a different amount and
     product("p1", "Program A", { [second]: "180.00" }),
     product("p2", "Program B", { [second]: "90.00" }),
   ]} scenario={scenario} disabled={false} busy={false} onApply={onApply} />);
-  fireEvent.click(screen.getByRole("button", { name: `המר טור ${label}` }));
+  fireEvent.click(screen.getByRole("button", { name: "בחר רכיבים מרובים" }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${label} בתוכנית Program A` }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${label} בתוכנית Program B` }));
   fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), {
-    target: { value: "2030-01-01" },
+    target: { value: "01/01/2030" },
   });
   fireEvent.change(screen.getByLabelText(`סכום ${label} Program B`), {
     target: { value: "40.50" },
   });
   fireEvent.change(screen.getByLabelText(`תאריך ${label} Program B`), {
-    target: { value: "2031-08-25" },
+    target: { value: "25/08/2031" },
   });
   fireEvent.click(screen.getByRole("button", { name: "שמור 2 המרות בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());

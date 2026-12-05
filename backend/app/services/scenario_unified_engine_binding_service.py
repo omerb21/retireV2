@@ -255,6 +255,7 @@ def _severance_planning_domain(base, evidence):
             "source_id": item["source_id"],
             "choice": item["choice"],
             "planned_amount_ils": item["planned_amount_ils"],
+            "planned_date": item.get("planned_date"),
             "source_fingerprint": item["source_fingerprint"],
             "saved_from_scenario_version": item["saved_from_scenario_version"],
             "state": item["state"],
@@ -400,11 +401,13 @@ def _planned_cashflow_events(base, domains):
         events.append({
             "source_kind": "SCENARIO_SEVERANCE_CHOICE",
             "decision_id": row["source_id"],
-            "event_date": None,  # No date may be invented from a grant record.
+            "event_date": row.get("planned_date"),  # Only an explicitly saved date, never a grant date.
             "hypothetical_amount_ils": row["hypothetical_planned_withdrawal_ils"],
             "source_fingerprint": row["source_fingerprint"],
-            "state": "PLANNED_DATE_MISSING" if row["hypothetical_planned_withdrawal_ils"]
-            else "BLOCKED_PROFESSIONAL_EVIDENCE",
+            "state": ("PLANNED_NOT_ADMITTED" if row.get("planned_date")
+                      and row["hypothetical_planned_withdrawal_ils"] is not None
+                      else "PLANNED_DATE_MISSING" if row["hypothetical_planned_withdrawal_ils"]
+                      else "BLOCKED_PROFESSIONAL_EVIDENCE"),
             "cashflow_contribution_ils": None,
             "actual_payment_ils": None,
         })

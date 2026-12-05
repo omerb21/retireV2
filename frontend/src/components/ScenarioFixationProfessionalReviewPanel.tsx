@@ -9,6 +9,7 @@ import {
   readFixationAdmissionPreparation, readFixationAdmissionEligibility,
 } from "../api/scenarioFixationProfessionalReviewApi";
 import { ScenarioFixationAdmissionControls, ReferenceListInput, controlsValidation } from "./ScenarioFixationAdmissionControls";
+import { HebrewDateInput } from "./HebrewDateInput";
 
 interface Props {
   clientId: number;
@@ -636,9 +637,9 @@ export function ScenarioFixationProfessionalReviewPanel({
           </select>
         </label>
         {item.group === "eligibility" && <label>תאריך זכאות שנבחן{" "}
-          <input type="date" disabled={!editable} value={item.eligibility_date ?? ""}
-            onChange={event => setItem(current => ({
-              ...current, eligibility_date: event.target.value || null,
+          <HebrewDateInput disabled={!editable} value={item.eligibility_date ?? ""}
+            onChange={value => setItem(current => ({
+              ...current, eligibility_date: value || null,
             }))}/>
         </label>}
         {item.group === "tax_year_and_parameters" && <label>שנת מס שנבחנה{" "}

@@ -7,12 +7,15 @@ from sqlalchemy import select
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.models.client import Client
-from app.models.pension_product import PensionProduct
+from app.models.pension_product import PensionProduct, PensionProductComponent
 from app.models.retirement_facts import CapitalAsset, RecurringIncome, RecurringExpense, PlannerAssumption
 from app.models.missing_data_item import MissingDataItem
-from app.models.scenario_draft import ScenarioDraft, ScenarioDraftDecision
+from app.models.scenario_draft import ScenarioDraft
 from app.models.m11_preferred_scenario import M11PreferredScenarioRevision
+from app.services.scenario_draft_service import read as read_scenario
+from app.services.scenario_severance_planning_service import read_choices as read_severance_choices
 from app.services.scenario_draft_service import DraftError
+from app.services.scenario_specific_assumptions_service import _previous as _scenario_assumptions
 
 
 def build_with_unified_financial_evidence(db: Session, client_id: int) -> dict:
@@ -50,6 +53,11 @@ def build_with_unified_financial_evidence(db: Session, client_id: int) -> dict:
                 "לא ניתן לאמת את תמונת החישוב המאוחדת. מוצגים נתוני טיוטה בלבד."
             )
             return draft
+        if (selected[0].get("retirement_date") is not None
+                and bound.get("base", {}).get("reference_dates", {}).get("retirement_target_date")
+                    != selected[0]["retirement_date"]):
+            draft["warnings"].append("התוצאה הפיננסית אינה תואמת למועד הפרישה בחלופה; מוצגות החלטות תכנון בלבד.")
+            return draft
         return attach_unified_financial_evidence(draft, bound)
 
 
@@ -82,6 +90,8 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
             or candidates[0].get("version") != identity["scenario_version"]
             or candidates[0].get("version") != preferred.get("version_at_selection")
             or candidates[0].get("scenario_id") != identity.get("scenario_id")
+            or (candidates[0].get("retirement_date") is not None
+                and candidates[0]["retirement_date"] != base.get("reference_dates", {}).get("retirement_target_date"))
             or not isinstance(bound.get("result_fingerprint"), str)
             or len(bound["result_fingerprint"]) != 64
             or set(bound.get("domain_results", {})) != set(FINANCIAL_DOMAINS)):
@@ -151,6 +161,10 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
         },
     }
     out["calculation_traceability"] = "unified_snapshot_draft_only"
+    # The first-stage warning says that no computed scenario results are shown.
+    # It is no longer accurate when the verified 415 appendix was attached.
+    out["warnings"] = [warning for warning in out["warnings"]
+                       if not warning.startswith("אין שיוך מאומת לחלופה של ריצות M09/M10")]
     out["draft"] = True
     out["warnings"].append(
         "תוצאות תכנון מאוחדות, שאינן אישור מוסדי או תוכנית פרישה סופית."
@@ -175,6 +189,16 @@ def build(db: Session, client_id: int) -> dict:
         raise DraftError("CLIENT_NOT_FOUND", 404)
     products = list(db.scalars(select(PensionProduct).where(PensionProduct.client_id == client_id)
                                .order_by(PensionProduct.product_name, PensionProduct.product_id)))
+    components_by_product = {p.product_id: [] for p in products}
+    if products:
+        components = db.scalars(select(PensionProductComponent).where(
+            PensionProductComponent.product_id.in_(components_by_product)
+        ).order_by(PensionProductComponent.product_id, PensionProductComponent.component_code))
+        for component in components:
+            components_by_product[component.product_id].append({
+                "component": component.component_code,
+                "balance": _value(component.balance),
+            })
     assets = list(db.scalars(select(CapitalAsset).where(
         CapitalAsset.client_id == client_id, CapitalAsset.lifecycle_status == "current"
     ).order_by(CapitalAsset.id)))
@@ -193,20 +217,28 @@ def build(db: Session, client_id: int) -> dict:
     scenarios = list(db.scalars(select(ScenarioDraft).where(
         ScenarioDraft.client_id == client_id, ScenarioDraft.status != "archived"
     ).order_by(ScenarioDraft.created_at, ScenarioDraft.scenario_id)))
-    scenario_ids = [row.scenario_id for row in scenarios]
-    decisions = list(db.scalars(select(ScenarioDraftDecision).where(
-        ScenarioDraftDecision.scenario_id.in_(scenario_ids)
-    ))) if scenario_ids else []
-    decisions_by_scenario = {sid: [] for sid in scenario_ids}
-    for decision in decisions:
-        decisions_by_scenario[decision.scenario_id].append({
-            "component": decision.component_code,
-            "action": decision.action,
-            "declared_amount": _value(decision.amount),
-            "effective_date": _value(decision.effective_date),
-            "validation_state": decision.validation_state,
+    product_names = {p.product_id: p.product_name for p in products}
+    # Reuse canonical scenario readers: they resolve current source staleness,
+    # and expose saved severance choices even when no payment was calculated.
+    decisions_by_scenario = {}
+    severance_by_scenario = {}
+    for scenario in scenarios:
+        canonical = read_scenario(db, client_id, scenario.scenario_id)
+        decisions_by_scenario[scenario.scenario_id] = [{
+            "decision_id": item["decision_id"],
+            "source_product_id": item["source_product_id"],
+            "source_product_name": product_names.get(item["source_product_id"]),
+            "source_component_id": item["source_component_id"],
+            "component": item["component_code"],
+            "action": item["action"],
+            "declared_amount": item["amount"],
+            "effective_date": item["effective_date"],
+            "validation_state": item["validation_state"],
             "qualified_calculation": False,
-        })
+        } for item in canonical["decisions"]]
+        severance_by_scenario[scenario.scenario_id] = read_severance_choices(
+            db, client_id, scenario.scenario_id,
+        )["choices"]
     history = db.scalar(select(M11PreferredScenarioRevision).where(
         M11PreferredScenarioRevision.client_id == client_id
     ).order_by(M11PreferredScenarioRevision.revision.desc()).limit(1))
@@ -228,7 +260,7 @@ def build(db: Session, client_id: int) -> dict:
     for scenario in scenarios:
         if scenario.status == "needs_revalidation":
             warnings.append("חלופה '" + scenario.name + "' דורשת אימות מחדש.")
-        if any(d["validation_state"] != "unverified" for d in decisions_by_scenario[scenario.scenario_id]):
+        if any(d["validation_state"] == "needs_revalidation" for d in decisions_by_scenario[scenario.scenario_id]):
             warnings.append("קיימות החלטות בחלופות שדורשות בדיקה מחדש.")
     return {
         "document_kind": "M12_FIRST_STAGE_DRAFT",
@@ -245,6 +277,7 @@ def build(db: Session, client_id: int) -> dict:
             "name": p.product_name, "type": p.product_type,
             "provider": p.provider_name,
             "reported_total": _value(p.reported_product_total),
+            "components": components_by_product[p.product_id],
             "statement_date": _value(p.statement_date),
             "verification": "דיווח מקור, אינו אישור חישוב",
         } for p in products],
@@ -266,7 +299,10 @@ def build(db: Session, client_id: int) -> dict:
         "scenarios": [{
             "scenario_id": s.scenario_id,
             "name": s.name, "version": s.version, "status": s.status,
+            "retirement_date": _value(s.retirement_date),
             "preferred": bool(history and history.scenario_id == s.scenario_id),
+            "scenario_specific_assumptions": _scenario_assumptions(db, s.scenario_id),
+            "severance_planning_decisions": severance_by_scenario[s.scenario_id],
             "decisions": sorted(decisions_by_scenario[s.scenario_id],
                                 key=lambda d: (d["component"], d["effective_date"], d["action"])),
         } for s in scenarios],

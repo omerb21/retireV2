@@ -167,7 +167,13 @@ def read(db: Session, client_id: int, scenario_id: str) -> dict:
                     and allocated.get((product.product_id, component.component_id),
                                       Decimal("0.00")) > component.balance):
                 item["validation_state"] = "needs_revalidation"
+    client = db.get(Client, client_id)
+    birth = client.birth_date if client else None
+    when = scenario.retirement_date
+    retirement_age = (when.year - birth.year - ((when.month, when.day) < (birth.month, birth.day))) if when and birth else None
     return {
+        "retirement_date": when.isoformat() if when else None,
+        "retirement_age": retirement_age,
         "scenario_id": scenario.scenario_id, "client_id": scenario.client_id,
         "name": scenario.name, "status": ("needs_revalidation" if scenario.status != "archived" and any(d["validation_state"] == "needs_revalidation" for d in output_decisions) else scenario.status), "version": scenario.version,
         "created_by": scenario.created_by, "updated_by": scenario.updated_by,
@@ -196,6 +202,10 @@ def _revision(db: Session, scenario: ScenarioDraft, action: str, actor: str, *,
     prior_severance = _previous(db, scenario.scenario_id)
     if prior_severance:
         snapshot["severance_planning_decisions"] = prior_severance
+    from app.services.scenario_specific_assumptions_service import _previous as previous_assumptions
+    prior_assumptions = previous_assumptions(db, scenario.scenario_id)
+    if prior_assumptions:
+        snapshot["scenario_specific_assumptions"] = prior_assumptions
     if audit_extra is not None:
         snapshot = {**snapshot, **audit_extra}
     db.add(ScenarioDraftRevision(
@@ -214,6 +224,19 @@ def create(db: Session, client_id: int, name: str, actor: str) -> dict:
     db.add(scenario)
     db.flush()
     return _revision(db, scenario, "create", actor)
+
+
+def change_retirement_date(db: Session, client_id: int, scenario_id: str, *,
+                           expected_version: int, retirement_date: date | None, actor: str) -> dict:
+    scenario = _scenario(db, client_id, scenario_id)
+    client = db.get(Client, client_id)
+    if retirement_date is not None:
+        if client is None or client.birth_date is None:
+            raise DraftError("RETIREMENT_DATE_REQUIRES_BIRTH_DATE", 422)
+        if retirement_date <= client.birth_date:
+            raise DraftError("RETIREMENT_DATE_BEFORE_BIRTH", 422)
+    _cas(db, scenario, expected_version, actor, retirement_date=retirement_date)
+    return _revision(db, scenario, "retirement_date", actor)
 
 
 def _cas(db: Session, scenario: ScenarioDraft, expected: int, actor: str, **values) -> None:
@@ -366,6 +389,25 @@ def replace(db: Session, client_id: int, scenario_id: str, payload, actor: str) 
             retained_election_ids.add(row.decision_id)
         resolved.append((row, product, component, fingerprint,
                          stale, version))
+
+    # Combine allocations against the existing severance planning revision.
+    # A component cannot be simultaneously allocated to draft conversions and
+    # a planned severance withdrawal beyond its reported source balance.
+    from app.services.scenario_severance_planning_service import _previous
+    for choice in _previous(db, scenario_id):
+        if (choice.get("source_kind") != "pension_component"
+                or choice.get("planned_amount_ils") is None):
+            continue
+        component = components.get(choice["source_id"]) or db.get(PensionProductComponent, choice["source_id"])
+        if component is None:
+            raise DraftError("SEVERANCE_SOURCE_MISSING_REVALIDATION_REQUIRED", 422)
+        product = products.get(component.product_id) or db.get(PensionProduct, component.product_id)
+        if product is None or product.client_id != client_id:
+            raise DraftError("SEVERANCE_SOURCE_MISSING_REVALIDATION_REQUIRED", 422)
+        key = (product.product_id, component.component_id)
+        combined = amounts_by_source.get(key, Decimal("0.00")) + Decimal(choice["planned_amount_ils"])
+        if combined > component.balance:
+            raise DraftError("SEVERANCE_COMPONENT_OVERALLOCATED", 422)
 
     # Existing selections are *not* financial authority, but must survive a
     # separate conversion being added to the scenario. After the version CAS,
@@ -528,6 +570,10 @@ def archive(db: Session, client_id: int, scenario_id: str, expected: int, actor:
 def duplicate(db: Session, client_id: int, scenario_id: str, name: str, actor: str) -> dict:
     original = read(db, client_id, scenario_id)
     result = create(db, client_id, name, actor)
+    if original["retirement_date"] is not None:
+        result = change_retirement_date(db, client_id, result["scenario_id"],
+            expected_version=result["version"],
+            retirement_date=date.fromisoformat(original["retirement_date"]), actor=actor)
     if original["decisions"]:
         # New draft is intentionally unverified; no prior approvals carry over.
         from app.schemas.scenario_draft import DraftDecisionWrite, DraftReplace
@@ -541,5 +587,5 @@ def duplicate(db: Session, client_id: int, scenario_id: str, name: str, actor: s
             ) for d in original["decisions"]
         ]
         result = replace(db, client_id, result["scenario_id"],
-                         DraftReplace(name=name, expected_version=1, decisions=decisions), actor)
+                         DraftReplace(name=name, expected_version=result["version"], decisions=decisions), actor)
     return result

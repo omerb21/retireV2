@@ -149,7 +149,7 @@ describe("FixationWorkspaceScreen", () => {
     expect(screen.getByText("מספר זהות: 123456789")).toBeInTheDocument();
     expect(screen.getByText("מצב תיק תכנון הפרישה: התיק נוצר")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "זיהוי מקצועי" })).toBeInTheDocument();
-    expect(screen.getByText("תאריך לידה: 1985-02-03")).toBeInTheDocument();
+    expect(screen.getByText("תאריך לידה: 03/02/1985")).toBeInTheDocument();
     expect(screen.getByText('אמצעי קשר: דוא"ל')).toBeInTheDocument();
     expect(screen.getByText("פרטי קשר: dana@example.com")).toBeInTheDocument();
     expect(screen.getByText("מצב זיהוי מקצועי: זוהה מקצועית")).toBeInTheDocument();

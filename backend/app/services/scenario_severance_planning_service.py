@@ -6,6 +6,7 @@ versioned revision snapshots remain the only persistence boundary.
 from __future__ import annotations
 
 import json
+from datetime import date
 from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -154,7 +155,7 @@ def replace_choices(db: Session, client_id: int, scenario_id: str, *,
     component_allocations = {}
     for item in choices:
         if not isinstance(item, dict) or set(item) != {
-            "source_kind", "source_id", "choice", "planned_amount_ils",
+            "source_kind", "source_id", "choice", "planned_amount_ils", "planned_date",
         }:
             raise DraftError("SEVERANCE_CHOICE_SHAPE_INVALID", 422)
         kind, source_id, choice = item["source_kind"], item["source_id"], item["choice"]
@@ -166,6 +167,12 @@ def replace_choices(db: Session, client_id: int, scenario_id: str, *,
         seen.add(key)
         fingerprint, reported_amount = _source(db, client_id, kind, source_id)
         amount = item["planned_amount_ils"]
+        planned_date = item["planned_date"]
+        if choice == "PLANNED_WITHDRAWAL":
+            if not isinstance(planned_date, date) or amount is None:
+                raise DraftError("SEVERANCE_WITHDRAWAL_DATE_AND_AMOUNT_REQUIRED", 422)
+        elif planned_date is not None:
+            raise DraftError("SEVERANCE_DATE_ONLY_FOR_WITHDRAWAL", 422)
         if choice == "UNDECIDED":
             if amount is not None:
                 raise DraftError("SEVERANCE_UNDECIDED_AMOUNT_INVALID", 422)
@@ -186,6 +193,7 @@ def replace_choices(db: Session, client_id: int, scenario_id: str, *,
         normalized.append({
             "source_kind": kind, "source_id": source_id,
             "choice": choice, "planned_amount_ils": amount,
+            "planned_date": planned_date.isoformat() if planned_date else None,
             "source_fingerprint": fingerprint,
             "saved_from_scenario_version": expected_version + 1,
         })

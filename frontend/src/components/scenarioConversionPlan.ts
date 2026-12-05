@@ -94,7 +94,7 @@ export function buildPlanDecisions(
   if (!rawDate || Number.isNaN(rawDate.getTime()) || rawDate.toISOString().slice(0, 10) !== effectiveDate) {
     throw Error("יש לבחור תאריך המרה תקין.");
   }
-  if (action !== "pension" && action !== "capital_asset") throw Error("יעד ההמרה אינו תקין.");
+  if (action !== "pension" && action !== "capital_asset" && action !== "capitalization_planned") throw Error("יעד ההמרה אינו תקין.");
   if (!selectedKeys.length || new Set(selectedKeys).size !== selectedKeys.length) {
     throw Error("יש לבחור יתרה אחת או יותר.");
   }
@@ -120,4 +120,35 @@ export function buildPlanDecisions(
       amount: planMoney(amount), action, effective_date: effectiveDate,
     };
   });
+}
+
+/** Split one source between the two decision actions supported by the closed
+ * ScenarioDraft contract.  This is not a withdrawal or a commutation. */
+export function buildSplitPlanDecisions(
+  rows: PlanRow[],
+  selectedKey: string,
+  pensionAmount: string,
+  pensionDate: string,
+  capitalAssetAmount: string,
+  capitalAssetDate: string,
+): DraftDecisionInput[] {
+  const lookup = new Map(rows.flatMap(row => row.cells.map(cell => [cell.key, cell] as const)));
+  const cell = lookup.get(selectedKey);
+  const pension = planCents(pensionAmount);
+  const capital = planCents(capitalAssetAmount);
+  if (!cell || !cell.componentId || cell.blocked || cell.available === null || cell.available <= 0n) {
+    throw Error("היתרה שנבחרה אינה זמינה לפיצול. יש לטעון מחדש.");
+  }
+  if (pension === null || pension <= 0n || capital === null || capital <= 0n) {
+    throw Error("כל חלק בפיצול חייב להיות סכום חיובי עם עד שתי ספרות אחרי הנקודה.");
+  }
+  if (pension + capital > cell.available) {
+    throw Error("סכומי הפיצול חורגים מהיתרה הפנויה של הרכיב.");
+  }
+  return [
+    buildPlanDecisions(rows, [selectedKey], "pension", pensionDate, planMoney(pension))[0],
+    buildPlanDecisions(
+      rows, [selectedKey], "capital_asset", capitalAssetDate, planMoney(capital),
+    )[0],
+  ];
 }

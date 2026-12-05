@@ -97,7 +97,7 @@ describe("ActualCapitalizationsScreen", () => {
     expect(screen.queryByText("Edit and delete are unavailable in this workflow.")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("סכום"), { target: { value: "750" } });
-    fireEvent.change(screen.getByLabelText("תאריך היוון"), { target: { value: "2024-02-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך היוון"), { target: { value: "01/02/2024" } });
     fireEvent.change(screen.getByLabelText("תיאור המקור"), { target: { value: "Imported" } });
     fireEvent.change(screen.getByLabelText("בסיס המקור"), { target: { value: "capitalization certificate" } });
     fireEvent.change(screen.getByLabelText("הצהרת המתכנן"), { target: { value: "advisor confirmed amount" } });
@@ -177,7 +177,7 @@ describe("ActualCapitalizationsScreen", () => {
     );
 
     await screen.findByText("לא נמצאו היוונים בפועל.");
-    fireEvent.change(screen.getByLabelText("תאריך היוון"), { target: { value: "2024-02-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך היוון"), { target: { value: "01/02/2024" } });
     fireEvent.submit(
       screen.getByRole("button", { name: "הוספת היוון בפועל" }).closest("form") as HTMLFormElement
     );

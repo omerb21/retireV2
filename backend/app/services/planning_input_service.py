@@ -5,6 +5,7 @@ import hashlib
 import json
 from sqlalchemy import select, or_
 from app.models.client import Client
+from app.models.missing_data_item import MissingDataItem
 from app.models.retirement_facts import RecurringIncome, RecurringExpense, RetirementTimingWorkIntention
 from app.models.planning_input_decision import PlanningInputDecision, PensionIncomeResolution
 from app.services.professional_source_snapshot_service import begin_read, _snapshot, record, semantic_record, serialize
@@ -82,7 +83,20 @@ def derive(db, client_id):
             result["date_candidates"].append({"source_id": source_id, "field": field, "date": value})
 
     candidate(f"client:{client_id}", "planned_retirement_date", client.planned_retirement_date)
-    result["client_reference_facts"] = {"birth_date": client.birth_date, "planned_retirement_age": client.planned_retirement_age}
+    disputed_birth = db.scalar(select(MissingDataItem.missing_data_item_id).where(
+        MissingDataItem.client_id == client_id,
+        MissingDataItem.missing_data_item_id == f"CHC-{client_id}-birth_date",
+        MissingDataItem.missing_status == "open",
+    )) is not None
+    if disputed_birth:
+        result["blocking_facts"].append({
+            "source_id": f"client:{client_id}",
+            "code": "clearinghouse_birth_date_unverified",
+        })
+    result["client_reference_facts"] = {
+        "birth_date": None if disputed_birth else client.birth_date,
+        "planned_retirement_age": client.planned_retirement_age,
+    }
     for timing in timings:
         if timing.lifecycle_status == "current":
             for field in ("planned_work_end_date", "intended_pension_start_date", "other_known_retirement_date", "anticipated_work_end_date"):

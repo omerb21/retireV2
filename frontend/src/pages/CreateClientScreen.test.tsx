@@ -150,6 +150,45 @@ describe("CreateClientScreen", () => {
     expect(screen.getByText(/Field required/)).toBeInTheDocument();
   });
 
+  it("imports a verified source in one request without manual case creation", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(mockJsonResponse({
+      client: { client_id: 42, full_name: "לקוח סינתטי", id_number: "111222333",
+        birth_date: "1960-01-02", file_status: "file_created",
+        professional_identification_status: "identification_incomplete" },
+      created: true, import: { file_count: 1, product_count: 1, diagnostics: [] },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MemoryRouter initialEntries={["/clients/new"]}><Routes>
+      <Route path="/clients/new" element={<CreateClientScreen />} />
+      <Route path="/clients/:clientId/workspace" element={<div>תיק פרישה מאוחד</div>} />
+    </Routes></MemoryRouter>);
+    const xml = new File(["<Root />"], "source.xml", { type: "application/xml" });
+    fireEvent.change(screen.getByLabelText("בחר קובצי מסלקה"), { target: { files: [xml] } });
+    fireEvent.click(screen.getByRole("button", { name: "פתח תיק וקלוט את המוצרים" }));
+    expect(await screen.findByText("תיק פרישה מאוחד")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/clients/intake-import");
+    expect(options.method).toBe("POST");
+    expect(options.body).toBeInstanceOf(FormData);
+  });
+
+  it("keeps the form open when source identity is unverified", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(mockJsonResponse({
+      detail: {code: "CLIENT_IDENTITY_NOT_UNIQUE", message: "לא נמצאה ישות לקוח יחידה"},
+    }, false, 422));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MemoryRouter initialEntries={["/clients/new"]}><Routes>
+      <Route path="/clients/new" element={<CreateClientScreen />} />
+    </Routes></MemoryRouter>);
+    const xml = new File(["<Root />"], "unknown.xml", { type: "application/xml" });
+    fireEvent.change(screen.getByLabelText("בחר קובצי מסלקה"), { target: { files: [xml] } });
+    fireEvent.click(screen.getByRole("button", { name: "פתח תיק וקלוט את המוצרים" }));
+    expect(await screen.findByText("לא נמצאה ישות לקוח יחידה")).toBeInTheDocument();
+    expect(screen.getByText("פתיחה ידנית")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("links cancel back to the client list", () => {
     render(
       <MemoryRouter initialEntries={["/clients/new"]}>
@@ -160,6 +199,6 @@ describe("CreateClientScreen", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole("link", { name: "ביטול וחזרה לרשימה" })).toHaveAttribute("href", "/clients");
+    expect(screen.getByRole("link", { name: "חזרה לרשימת הלקוחות" })).toHaveAttribute("href", "/clients");
   });
 });

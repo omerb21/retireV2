@@ -96,6 +96,62 @@ def internal_gross_scenario_results_capability(request: Request):
     )
 
 
+@router.get("/{scenario_id}/workflow-financial-evidence")
+def read_workflow_financial_evidence(
+    request: Request, scenario_id: str, expected_version: int,
+    client_id: int = Path(gt=0), month: str | None = None,
+    factory: sessionmaker[Session] = Depends(get_stage6_factory),
+):
+    """Read only the approved 415 unified financial snapshot.
+
+    The client chooses the income-comparison month. No implicit horizon,
+    extrapolated capital withdrawal, personal tax/net or version fallback.
+    """
+    if not getattr(request.app.state, "stage6_preview_enabled", False):
+        return error(request, 404, "ROUTE_NOT_FOUND")
+    if _verified_internal_actor(request) is None:
+        return error(request, 401, "AUTHENTICATION_REQUIRED")
+    if not scenario_id or len(scenario_id) > 64 or expected_version < 1:
+        return error(request, 422, "WORKFLOW_SCENARIO_INPUT_INVALID")
+    if month is not None:
+        from re import fullmatch
+        if not fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month):
+            return error(request, 422, "WORKFLOW_COMPARISON_MONTH_INVALID")
+    from app.services.scenario_unified_engine_binding_service import (
+        build_unified_scenario_engine_bindings,
+    )
+    from fastapi.encoders import jsonable_encoder
+    try:
+        result = build_unified_scenario_engine_bindings(
+            factory, client_id=client_id, scenario_id=scenario_id,
+            start_month=month, end_month=month,
+        )
+    except ScenarioSnapshotError as exc:
+        return error(request, 409, exc.code)
+    except ValueError:
+        return error(request, 422, "WORKFLOW_COMPARISON_MONTH_INVALID")
+    identity = result.get("identity", {})
+    if (identity.get("client_id") != client_id
+            or identity.get("scenario_id") != scenario_id
+            or identity.get("scenario_version") != expected_version
+            or identity.get("scenario_status") != "draft"
+            or result.get("execution_allowed") is not False):
+        return error(request, 409, "WORKFLOW_SCENARIO_RESULT_STALE")
+    # Return canonical, fingerprinted evidence. The client only projects
+    # values from admitted domains, never calculates new financial numbers.
+    return JSONResponse(content=jsonable_encoder({
+        "schema_version": result["schema_version"],
+        "identity": identity,
+        "manifest_fingerprint": result["base"]["manifest_fingerprint"],
+        "result_fingerprint": result["result_fingerprint"],
+        "domain_results": result["domain_results"],
+        "hypothetical_withdrawal_simulation": result["hypothetical_withdrawal_simulation"],
+        "planning_cashflow_overlay": result["planning_cashflow_overlay"],
+        "net_income": result["net_income"],
+        "execution_allowed": False,
+    }), headers=NO_STORE)
+
+
 @router.post("/monthly-income-comparison")
 def internal_monthly_income_comparison(
     request: Request,

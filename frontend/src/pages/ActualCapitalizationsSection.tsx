@@ -11,6 +11,7 @@ import {
   updateActualCapitalization
 } from "../api/clientsApi";
 import { CAS_CONFLICT_MESSAGE, isCasConflict } from "../utils/casConflictMessage";
+import { HebrewDateInput } from "../components/HebrewDateInput";
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof ApiTransportError) {
@@ -324,14 +325,8 @@ export function ActualCapitalizationsSection({ parsedClientId, clientName = null
         <p>
           <label>
             תאריך היוון
-            <input
-              type="date"
-              value={formState.capitalizationDate}
-              onChange={(event) =>
-                setFormState((current) => ({ ...current, capitalizationDate: event.target.value }))
-              }
-              required
-            />
+            <HebrewDateInput value={formState.capitalizationDate} required
+              onChange={(value) => setFormState((current) => ({ ...current, capitalizationDate: value }))} />
           </label>
         </p>
         <p>

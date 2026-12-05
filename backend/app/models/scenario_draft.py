@@ -20,6 +20,7 @@ class ScenarioDraft(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    retirement_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[str] = mapped_column(String(128), nullable=False)
     updated_by: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -29,7 +30,7 @@ class ScenarioDraftDecision(Base):
     __tablename__ = "scenario_draft_decisions"
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_scenario_draft_decision_positive"),
-        CheckConstraint("action IN ('pension','capital_asset')", name="ck_scenario_draft_decision_action"),
+        CheckConstraint("action IN ('pension','capital_asset','capitalization_planned')", name="ck_scenario_draft_decision_action"),
         CheckConstraint("validation_state IN ('unverified','needs_revalidation')", name="ck_scenario_draft_decision_validation"),
         CheckConstraint("component_code IN (" + ",".join("'" + code + "'" for code in COMPONENT_CODES) + ")", name="ck_scenario_draft_decision_component"),
     )
@@ -39,7 +40,7 @@ class ScenarioDraftDecision(Base):
     source_component_id: Mapped[str] = mapped_column(String(64), nullable=False)
     component_code: Mapped[str] = mapped_column(String(128), nullable=False)
     amount: Mapped[Decimal] = mapped_column(ExactMoney(), nullable=False)
-    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
     effective_date: Mapped[date] = mapped_column(Date, nullable=False)
     validation_state: Mapped[str] = mapped_column(String(32), nullable=False, default="unverified")
     product_version_at_review: Mapped[int | None] = mapped_column(Integer)

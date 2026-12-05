@@ -633,3 +633,159 @@
   flex: 0 0 auto;
   margin: 4px 0 0;
 }
+
+
+/* 514 / C-04: a bounded RTL scrollport with controls reachable at its top.
+   Grid children must be shrinkable or the entire workspace overflows instead. */
+.professional-workspace,
+.professional-workspace__body,
+.scenario-workflow,
+.scenario-workflow > *,
+.scenario-conversion,
+.scenario-conversion__ledger {
+  min-width: 0;
+  max-width: 100%;
+}
+.scenario-conversion__ledger {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-gutter: stable;
+  max-height: min(62vh, 660px);
+  direction: rtl;
+}
+.scenario-conversion__ledger table {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
+}
+.scenario-conversion__ledger thead th {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: #e7effa;
+}
+.scenario-conversion__ledger thead th:first-child { z-index: 8; }
+.scenario-conversion__ledger thead th:nth-child(2) { z-index: 7; }
+.scenario-conversion__ledger tbody th:first-child { z-index: 4; }
+.scenario-conversion__ledger tbody td:nth-child(2) { z-index: 3; }
+.scenario-conversion__ledger .professional-workspace__cell {
+  display: block;
+  padding: 5px 7px;
+  min-width: 100px;
+}
+.scenario-conversion__ledger td { vertical-align: top; padding: 5px 7px; }
+.scenario-conversion__ledger .scenario-conversion__saved { margin: 4px 0; }
+.scenario-conversion__scroll-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 8px;
+  padding: 8px;
+  background: #eef5fc;
+  border: 1px solid #cfdfec;
+  border-radius: 8px;
+}
+.scenario-conversion__scroll-tools button {
+  border: 1px solid #9fbcd8;
+  color: #134b83;
+  background: white;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-weight: 700;
+}
+.scenario-conversion__scroll-tools span { font-size: 12px; color: #486680; }
+.scenario-conversion__scroll-tools button:focus-visible,
+.scenario-conversion__ledger:focus-visible {
+  outline: 3px solid #1e73c8;
+  outline-offset: 2px;
+}
+@media (max-width: 650px) {
+  .scenario-conversion__ledger th:first-child,
+  .scenario-conversion__ledger td:first-child {
+    width: 155px;
+    min-width: 155px;
+    max-width: 155px;
+  }
+  .scenario-conversion__ledger th:nth-child(2),
+  .scenario-conversion__ledger td:nth-child(2) {
+    position: static;
+    width: 145px;
+    min-width: 145px;
+  }
+  .scenario-conversion__ledger thead th:nth-child(2) { position: sticky; top: 0; z-index: 5; }
+}
+
+
+/* 514: professional detail is available on demand, not in every ledger row. */
+.professional-workspace__source-reconciliation {
+  margin: 14px 0;
+  border: 1px solid #cdddec;
+  border-radius: 9px;
+  padding: 10px 13px;
+  background: #f8fbff;
+  font-size: 13px;
+}
+.professional-workspace__source-reconciliation h2 { margin: 0 0 5px; }
+.professional-workspace__source-reconciliation > p { margin: 4px 0 9px; color: #566d83; }
+.professional-workspace__source-item {
+  padding: 7px 10px;
+  margin: 5px 0;
+  border: 1px solid #d9e3ee;
+  border-radius: 6px;
+  background: white;
+}
+.professional-workspace__source-item summary { cursor: pointer; font-size: 12px; }
+.professional-workspace__source-item pre {
+  max-height: 200px;
+  max-width: 100%;
+  overflow: auto;
+  direction: ltr;
+  text-align: left;
+  font-size: 11px;
+}
+.professional-workspace__source-item p { margin: 5px 0; }
+.professional-workspace__conflict {
+  padding: 9px 12px;
+  background: #fff8ef;
+  border: 1px solid #d7b185;
+  border-radius: 8px;
+  font-size: 12px;
+  margin: 4px 0 10px;
+  min-width: 0;
+}
+.professional-workspace__conflict-title {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.professional-workspace__conflict-title span { color: #704816; }
+.professional-workspace__conflict p { margin: 4px 0; }
+.professional-workspace__conflict summary { cursor: pointer; }
+.professional-workspace__conflict details:not([open]) { padding: 0; }
+.professional-workspace__conflict-verify {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+  margin-top: 7px;
+}
+.professional-workspace__conflict-verify label { display: grid; gap: 3px; min-width: 155px; }
+.professional-workspace__conflict-verify button { padding: 7px 12px; }
+.professional-workspace__category-picker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+  margin: 8px 0 14px;
+}
+.professional-workspace__category-picker select {
+  border: 1px solid #b4c9db;
+  border-radius: 6px;
+  padding: 8px 12px;
+  max-width: min(100%, 350px);
+  background: white;
+}

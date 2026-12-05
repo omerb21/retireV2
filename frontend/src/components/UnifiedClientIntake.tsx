@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { getClientProfile, updateClientCase, updateClientProfile, type ClientDetailItem, type M01CaseUpdatePayload, type M01EmploymentStatus, type ClientProfileUpdatePayload } from "../api/clientsApi";
+import { HebrewDateInput } from "./HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
+import { getClientProfile, updateClientCase, updateClientProfile, getClearinghouseFieldConflicts, verifyClearinghouseFieldConflict, type ClearinghouseFieldConflict, type ClientDetailItem, type M01CaseUpdatePayload, type M01EmploymentStatus, type ClientProfileUpdatePayload } from "../api/clientsApi";
 
 type Props = { client: ClientDetailItem; onUpdated: () => Promise<void> };
 
@@ -29,11 +31,79 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [contactError, setContactError] = useState("");
+  const [conflicts, setConflicts] = useState<ClearinghouseFieldConflict[]>([]);
+  const [confirmedValues, setConfirmedValues] = useState<Record<string, string>>({});
+  const [conflictError, setConflictError] = useState("");
+  const [confirming, setConfirming] = useState<string | null>(null);
+
+  async function refreshConflicts() {
+    const response = await getClearinghouseFieldConflicts(client.client_id);
+    setConflicts(response.conflicts);
+  }
+
+  async function confirmField(fieldId: string) {
+    const value = confirmedValues[fieldId]?.trim();
+    if (!value || confirming) return;
+    setConfirming(fieldId);
+    setConflictError("");
+    try {
+      await verifyClearinghouseFieldConflict(client.client_id, fieldId, value);
+      await refreshConflicts();
+      await onUpdated();
+      setConfirmedValues(current => ({ ...current, [fieldId]: "" }));
+    } catch (error) {
+      setConflictError(error instanceof Error ? error.message : "אימות השדה נכשל");
+    } finally {
+      setConfirming(null);
+    }
+  }
+
+  function fieldWarning(fieldId: string) {
+    const item = conflicts.find(entry => entry.field_id === fieldId && entry.status === "open");
+    if (!item) return null;
+    const blocking = fieldId === "birth_date" || fieldId === "gender";
+    const valueLabel = (value: string) => fieldId === "birth_date" ? formatIsoDate(value)
+      : fieldId === "gender" ? ({ male: "זכר", female: "נקבה" }[value] || value)
+      : value;
+    return <div role="alert" className="professional-workspace__conflict" data-field-conflict={fieldId}>
+      <div className="professional-workspace__conflict-title">
+        <strong>{item.label}: נמצאו {item.reported.length} ערכים מדווחים שונים</strong>
+        <span>{blocking ? "חוסם חישוב תלוי נתון" : "נדרש בירור, אינו חוסם חישוב"}</span>
+      </div>
+      <p>{item.reported.map(report => valueLabel(report.value)).join(" | ")}</p>
+      {item.reported.some(report => report.providers?.length) &&
+        <p>גופים מדווחים: {Array.from(new Set(item.reported.flatMap(report => report.providers || []))).join(", ")}</p>}
+      <details><summary>מקורות ודיווחים מפורטים</summary>
+        <ul>{item.reported.map(report =>
+          <li key={report.value}>{valueLabel(report.value)}: {report.files.join(", ")}</li>
+        )}</ul>
+      </details>
+      <div className="professional-workspace__conflict-verify">
+        <label>אימות מקצועי של הערך
+          {fieldId === "birth_date"
+            ? <HebrewDateInput value={confirmedValues[fieldId] || ""} onChange={value => setConfirmedValues(v => ({ ...v, [fieldId]: value }))}/>
+            : fieldId === "gender"
+              ? <select value={confirmedValues[fieldId] || ""} onChange={e => setConfirmedValues(v => ({ ...v, [fieldId]: e.target.value }))}>
+                  <option value="">בחר ערך</option><option value="male">זכר</option><option value="female">נקבה</option>
+                </select>
+              : <input value={confirmedValues[fieldId] || ""} onChange={e => setConfirmedValues(v => ({ ...v, [fieldId]: e.target.value }))}/>}
+        </label>
+        <button type="button" disabled={!confirmedValues[fieldId]?.trim() || !!confirming || busy}
+          onClick={() => void confirmField(fieldId)}>{confirming === fieldId ? "מאמת..." : "אשר ערך"}</button>
+      </div>
+    </div>;
+  }
 
   useEffect(() => {
     setDraft(caseDraft(client));
     setRetirementMode(client.m01_case?.planned_retirement_date ? "date" : client.m01_case?.planned_retirement_age != null ? "age" : "");
   }, [client.client_id, client.m01_case?.updated_at]);
+  useEffect(() => {
+    setConflicts([]);
+    setConflictError("");
+    void refreshConflicts().catch(() => setConflictError("לא ניתן לטעון את התרעות המסלקה"));
+  }, [client.client_id]);
+
   useEffect(() => {
     let active = true;
     setContact(null);
@@ -87,8 +157,8 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
       <div className="professional-workspace__edit-grid">
         <label>שם מלא<input required value={draft.display_name} onChange={e => setDraft({ ...draft, display_name: e.target.value })}/></label>
         <label>מספר זהות<input required value={draft.id_number} onChange={e => setDraft({ ...draft, id_number: e.target.value })}/></label>
-        <label>תאריך לידה<input type="date" value={draft.birth_date || ""} onChange={e => setDraft({ ...draft, birth_date: e.target.value || null })}/></label>
-        <label>מגדר<input value={draft.gender || ""} onChange={e => setDraft({ ...draft, gender: e.target.value || null })} placeholder="זכר / נקבה"/></label>
+        <label>תאריך לידה<HebrewDateInput value={draft.birth_date || ""} onChange={value => setDraft({ ...draft, birth_date: value || null })}/></label>{fieldWarning("birth_date")}
+        <label>מגדר<select value={draft.gender || ""} onChange={e => setDraft({ ...draft, gender: e.target.value || null })}><option value="">לא נבחר</option><option value="male">זכר</option><option value="female">נקבה</option>{draft.gender && !["male", "female"].includes(draft.gender) && <option value={draft.gender}>ערך קודם: {draft.gender}</option>}</select></label>{fieldWarning("gender")}
         <label>מצב תעסוקה<select value={draft.employment_status || ""} onChange={e => setDraft({ ...draft, employment_status: (e.target.value || null) as M01EmploymentStatus | null })}>
           <option value="">לא תועד</option>{employmentOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
@@ -100,7 +170,7 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
           <option value="">טרם נקבע</option><option value="age">לפי גיל</option><option value="date">לפי תאריך</option>
         </select></label>
         {retirementMode === "age" && <label>גיל פרישה מתוכנן<input type="number" min={18} max={120} value={draft.planned_retirement_age ?? ""} onChange={e => setDraft({ ...draft, planned_retirement_age: e.target.value ? Number(e.target.value) : null })}/></label>}
-        {retirementMode === "date" && <label>תאריך פרישה מתוכנן<input type="date" value={draft.planned_retirement_date ?? ""} onChange={e => setDraft({ ...draft, planned_retirement_date: e.target.value || null })}/></label>}
+        {retirementMode === "date" && <label>תאריך פרישה מתוכנן<HebrewDateInput value={draft.planned_retirement_date ?? ""} onChange={value => setDraft({ ...draft, planned_retirement_date: value || null })}/></label>}
       </div>
       <div className="professional-workspace__actions"><button type="submit" disabled={busy}>{busy ? "שומר..." : "שמירת פרטי תיק"}</button></div>
     </form>
@@ -116,6 +186,9 @@ export function UnifiedClientIntake({ client, onUpdated }: Props) {
         <div className="professional-workspace__actions"><button type="submit" disabled={busy}>שמירת פרטי קשר</button></div>
       </form>}
     </details>
+    {conflicts.filter(item => item.status === "open" && !["birth_date", "gender"].includes(item.field_id))
+      .map(item => <div key={item.field_id}>{fieldWarning(item.field_id)}</div>)}
+    {conflictError && <p role="alert" className="professional-workspace__error">{conflictError}</p>}
     {message && <p role="status">{message}</p>}
   </section>;
 }

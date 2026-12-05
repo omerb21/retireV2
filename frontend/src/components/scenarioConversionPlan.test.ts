@@ -3,7 +3,8 @@ import type { PensionProduct } from "../api/pensionProductsApi";
 import type { ScenarioDraft, ScenarioDraftDecision } from "../api/scenarioDraftsApi";
 import { PORTFOLIO_COMPONENT_COLUMNS } from "./portfolioComponentColumns";
 import {
-  buildPlanDecisions, buildPlanRows, planCents, planMoney, selectPlanScope,
+  buildPlanDecisions, buildPlanRows, buildSplitPlanDecisions,
+  planCents, planMoney, selectPlanScope,
 } from "./scenarioConversionPlan";
 
 const severance = PORTFOLIO_COMPONENT_COLUMNS[0][0];
@@ -52,6 +53,47 @@ describe("scenario portfolio-shaped conversion planning", () => {
       source_product_id: "a", source_component_id: "a-" + reward, component_code: reward,
       amount: "35.20", action: "pension", effective_date: "2028-02-29",
     }]);
+  });
+
+  it("keeps planned capitalization distinct from capital asset without inventing a receipt", () => {
+    const source = makeProduct("a", { [reward]: "100.00" });
+    const rows = buildPlanRows([source], []);
+    const key = selectPlanScope(rows, { productId: "a", code: reward });
+    const decisions = buildPlanDecisions(rows, key, "capitalization_planned", "2027-03-15", "20.00");
+    expect(decisions).toEqual([expect.objectContaining({
+      action: "capitalization_planned", amount: "20.00", effective_date: "2027-03-15",
+    })]);
+    expect(source.components[reward]).toBe("100.00");
+  });
+
+  it("splits one component exactly between the two supported draft actions", () => {
+    const source = makeProduct("a", { [reward]: "100.00" });
+    const rows = buildPlanRows([source], []);
+    const key = selectPlanScope(rows, { productId: "a", code: reward })[0];
+    expect(buildSplitPlanDecisions(
+      rows, key, "35.20", "2028-02-29", "40.30", "2029-03-01",
+    )).toEqual([
+      expect.objectContaining({ action: "pension", amount: "35.20", effective_date: "2028-02-29" }),
+      expect.objectContaining({ action: "capital_asset", amount: "40.30", effective_date: "2029-03-01" }),
+    ]);
+    expect(source.components[reward]).toBe("100.00");
+  });
+
+  it("rejects an overallocated split and keeps each scenario isolated", () => {
+    const source = makeProduct("a", { [reward]: "100.00" });
+    const scenarioA = [decision(source, reward, "30.00")];
+    const rowsA = buildPlanRows([source], scenarioA);
+    const rowsB = buildPlanRows([source], []);
+    const keyA = selectPlanScope(rowsA, { productId: "a", code: reward })[0];
+    const keyB = selectPlanScope(rowsB, { productId: "a", code: reward })[0];
+    expect(rowsA[0].cells.find(cell => cell.code === reward)?.available).toBe(7000n);
+    expect(rowsB[0].cells.find(cell => cell.code === reward)?.available).toBe(10000n);
+    expect(() => buildSplitPlanDecisions(
+      rowsA, keyA, "40.00", "2028-01-01", "31.00", "2028-02-01",
+    )).toThrow("חורגים מהיתרה");
+    expect(buildSplitPlanDecisions(
+      rowsB, keyB, "40.00", "2028-01-01", "31.00", "2028-02-01",
+    )).toHaveLength(2);
   });
 
   it("selects the entire program without counting empty and zero cells", () => {

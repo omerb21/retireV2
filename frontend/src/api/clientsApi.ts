@@ -503,6 +503,36 @@ export function createClient(payload: ClientCreatePayload): Promise<ClientDetail
   });
 }
 
+export interface ClientClearinghouseIntakeResult {
+  client: ClientDetailItem;
+  created: boolean;
+  timings_ms?: {
+    server_file_read_ms?: number;
+    identity_ms?: number;
+    parse_ms?: number;
+    map_prepare_ms?: number;
+    database_phase_ms?: number;
+    server_total_ms?: number;
+  };
+  import: {
+    file_count: number;
+    product_count: number;
+    diagnostics: Array<{ filename: string; checksum: string; source_identity: string; diagnostics: unknown[] }>;
+  };
+}
+
+/** Atomic case + existing product-import endpoint. No client is created before source validation. */
+export async function importClientFromClearinghouse(files: File[]): Promise<ClientClearinghouseIntakeResult> {
+  const body = new FormData();
+  files.forEach(file => body.append("files", file));
+  const response = await apiFetch(buildApiUrl("/clients/intake-import"), { method: "POST", body });
+  const result = await parseResponseBody(response);
+  if (!response.ok) {
+    throw new ApiTransportError({ status: response.status, statusText: response.statusText, body: result });
+  }
+  return result as ClientClearinghouseIntakeResult;
+}
+
 export function getClientProfile(clientId: number): Promise<ClientProfileResponse> {
   return requestJson<ClientProfileResponse>(`/clients/${clientId}/profile`, {
     method: "GET"
@@ -924,3 +954,41 @@ export function updateRetirementTimingWorkIntention(
     }
   );
 }
+
+
+export interface ClearinghouseFieldConflict {
+  field_id: string;
+  label: string;
+  status: "open" | "resolved";
+  reported: Array<{ value: string; files: string[]; providers?: string[] }>;
+}
+
+export function getClearinghouseFieldConflicts(clientId: number): Promise<{ conflicts: ClearinghouseFieldConflict[] }> {
+  return requestJson<{ conflicts: ClearinghouseFieldConflict[] }>(
+    `/clients/${clientId}/clearinghouse-conflicts`, { method: "GET" }
+  );
+}
+
+export function verifyClearinghouseFieldConflict(
+  clientId: number, fieldId: string, value: string
+): Promise<{ conflicts: ClearinghouseFieldConflict[] }> {
+  return requestJson<{ conflicts: ClearinghouseFieldConflict[] }>(
+    `/clients/${clientId}/clearinghouse-conflicts/${encodeURIComponent(fieldId)}/verify`,
+    { method: "POST", body: JSON.stringify({ value }) }
+  );
+}
+
+
+/** Archives a user-entered fact after CAS verification; financial provenance remains intact. */
+function archiveFact(clientId: number, category: string, id: number, expectedVersion: number): Promise<{ archived: boolean; id: number }> {
+  return requestJson<{ archived: boolean; id: number }>(
+    `/clients/${clientId}/${category}/${id}?expected_version=${expectedVersion}`,
+    { method: "DELETE" },
+  );
+}
+export const archiveCapitalAsset = (clientId: number, id: number, version: number) =>
+  archiveFact(clientId, "capital-assets", id, version);
+export const archiveRecurringIncome = (clientId: number, id: number, version: number) =>
+  archiveFact(clientId, "recurring-incomes", id, version);
+export const archiveRecurringExpense = (clientId: number, id: number, version: number) =>
+  archiveFact(clientId, "recurring-expenses", id, version);

@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 
 import {
   ApiTransportError,
+  archiveCapitalAsset, archiveRecurringIncome, archiveRecurringExpense,
   createCapitalAsset,
   createRecurringExpense,
   createRecurringIncome,
@@ -68,6 +69,7 @@ type FactSectionConfig = {
   list: (clientId: number, lifecycleStatus: LifecycleStatusFilter) => Promise<FactItem[]>;
   create: (clientId: number, payload: FactPayload) => Promise<FactItem>;
   update: (clientId: number, id: number, payload: FactPayload) => Promise<FactItem>;
+  archive?: (clientId: number, id: number, version: number) => Promise<unknown>;
 };
 
 type FormState = Record<string, string>;
@@ -256,6 +258,7 @@ function FactMaintenanceSection({ clientId, config, onFactSaved, onDirtyChange }
   const [touchedFields, setTouchedFields] = useState<Set<string>>(new Set());
   const [mutationErrorMessage, setMutationErrorMessage] = useState<string | null>(null);
   const [staleEdit, setStaleEdit] = useState(false);
+  const [archiveId, setArchiveId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [baseline, setBaseline] = useState<FactItem | null>(null);
   const isDirty = touchedFields.size > 0 || isSubmitting;
@@ -364,6 +367,22 @@ function FactMaintenanceSection({ clientId, config, onFactSaved, onDirtyChange }
     }
   }
 
+  async function archiveItem(item: FactItem) {
+    if (!config.archive || !item.version || isDirty || editingId !== null || isSubmitting) return;
+    setIsSubmitting(true);
+    setMutationErrorMessage(null);
+    try {
+      await config.archive(clientId, item.id, item.version);
+      setArchiveId(null);
+      onFactSaved?.();
+      await refreshList();
+    } catch (error) {
+      setMutationErrorMessage(getErrorMessage(error));
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
   return (
     <section aria-labelledby={`${config.key}-heading`}>
       <h4 id={`${config.key}-heading`}>{config.heading}</h4>
@@ -413,6 +432,15 @@ function FactMaintenanceSection({ clientId, config, onFactSaved, onDirtyChange }
                   <button type="button" onClick={() => startEditing(item)} disabled={isSubmitting || (item as FactItem & {origin_kind?: string}).origin_kind === "canonical_component_conversion"}>
                     {config.editButton}
                   </button>
+                  {config.archive && item.lifecycle_status === "current"
+                    && (item as FactItem & {origin_kind?: string}).origin_kind !== "canonical_component_conversion"
+                    && <button type="button" disabled={isSubmitting || isDirty || editingId !== null}
+                      onClick={() => setArchiveId(item.id)}>הסר מהרשומות הפעילות</button>}
+                  {archiveId === item.id && <span role="group" aria-label="אישור הסרת רשומה">
+                    <span>הרשומה תועבר להיסטוריה ולא תימחק ממסד הנתונים.</span>
+                    <button type="button" disabled={isSubmitting} onClick={() => void archiveItem(item)}>אישור הסרה</button>
+                    <button type="button" onClick={() => setArchiveId(null)}>ביטול</button>
+                  </span>}
                 </p>
               </article>
             </li>
@@ -490,7 +518,8 @@ const factSectionConfigs: FactSectionConfig[] = [
     ],
     list: (clientId, lifecycleStatus) => getCapitalAssets(clientId, lifecycleStatus) as Promise<FactItem[]>,
     create: (clientId, payload) => createCapitalAsset(clientId, payload as unknown as CapitalAssetCreatePayload),
-    update: (clientId, id, payload) => updateCapitalAsset(clientId, id, payload as unknown as import("../api/clientsApi").CapitalAssetUpdatePayload)
+    update: (clientId, id, payload) => updateCapitalAsset(clientId, id, payload as unknown as import("../api/clientsApi").CapitalAssetUpdatePayload),
+    archive: archiveCapitalAsset
   },
   {
     key: "recurring-incomes",
@@ -554,7 +583,8 @@ const factSectionConfigs: FactSectionConfig[] = [
     list: (clientId, lifecycleStatus) => getRecurringIncomes(clientId, lifecycleStatus) as Promise<FactItem[]>,
     create: (clientId, payload) =>
       createRecurringIncome(clientId, payload as unknown as RecurringIncomeCreatePayload),
-    update: (clientId, id, payload) => updateRecurringIncome(clientId, id, payload as unknown as import("../api/clientsApi").RecurringIncomeUpdatePayload)
+    update: (clientId, id, payload) => updateRecurringIncome(clientId, id, payload as unknown as import("../api/clientsApi").RecurringIncomeUpdatePayload),
+    archive: archiveRecurringIncome
   },
   {
     key: "recurring-expenses",
@@ -618,7 +648,8 @@ const factSectionConfigs: FactSectionConfig[] = [
     list: (clientId, lifecycleStatus) => getRecurringExpenses(clientId, lifecycleStatus) as Promise<FactItem[]>,
     create: (clientId, payload) =>
       createRecurringExpense(clientId, payload as unknown as RecurringExpenseCreatePayload),
-    update: (clientId, id, payload) => updateRecurringExpense(clientId, id, payload as unknown as import("../api/clientsApi").RecurringExpenseUpdatePayload)
+    update: (clientId, id, payload) => updateRecurringExpense(clientId, id, payload as unknown as import("../api/clientsApi").RecurringExpenseUpdatePayload),
+    archive: archiveRecurringExpense
   },
   {
     key: "retirement-timing-work-intentions",

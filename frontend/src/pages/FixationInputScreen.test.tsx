@@ -100,8 +100,8 @@ function fillValidM08Inputs() {
   fireEvent.change(screen.getByLabelText("Calculation Version"), { target: { value: "pkg005-v1" } });
   fireEvent.change(screen.getByLabelText("Parameter Set ID"), { target: { value: "params-2026" } });
   fireEvent.change(screen.getByLabelText("Parameter Tax Year"), { target: { value: "2026" } });
-  fireEvent.change(screen.getByLabelText("Effective From"), { target: { value: "2026-01-01" } });
-  fireEvent.change(screen.getByLabelText("Effective To"), { target: { value: "2026-12-31" } });
+  fireEvent.change(screen.getByLabelText("Effective From"), { target: { value: "01/01/2026" } });
+  fireEvent.change(screen.getByLabelText("Effective To"), { target: { value: "31/12/2026" } });
   fireEvent.change(screen.getByLabelText("Monthly Cap"), { target: { value: "1000" } });
   fireEvent.change(screen.getByLabelText("Exemption Percentage"), { target: { value: "0.5" } });
   fireEvent.change(screen.getByLabelText("Capital Multiplier"), { target: { value: "180" } });
@@ -166,7 +166,7 @@ describe("PKG-005 fixation input workflow", () => {
 
     renderScreen();
     await waitForLoaded();
-    fireEvent.change(screen.getByLabelText("Eligibility Date Evidence"), { target: { value: "2026-02-01" } });
+    fireEvent.change(screen.getByLabelText("Eligibility Date Evidence"), { target: { value: "01/02/2026" } });
     fireEvent.click(screen.getByRole("button", { name: "Create finalized B1 revision" }));
 
     await screen.findByText(/Finalized B1 revision created and selected: m07rev-created/);

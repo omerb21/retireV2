@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getClient, getClientProfile, updateClientCase, updateClientProfile, getEmploymentRecords, getGrants, getActualCapitalizations, getCapitalAssets, getRecurringIncomes, getRecurringExpenses, updateEmploymentRecord, createEmploymentRecord, createHistoricalEmploymentSettlement, updateGrant, createGrantForEmployment, linkGrantToEmployment, type ClientDetailItem } from "../api/clientsApi";
+import { getClient, getClientProfile, updateClientCase, updateClientProfile, getEmploymentRecords, getGrants, getActualCapitalizations, getCapitalAssets, getRecurringIncomes, getRecurringExpenses, updateEmploymentRecord, createEmploymentRecord, createHistoricalEmploymentSettlement, deleteEmploymentRecord, updateGrant, createGrantForEmployment, linkGrantToEmployment, deleteGrant, type ClientDetailItem } from "../api/clientsApi";
 import { listPensionProducts, importPensionProducts, savePensionProduct, type PensionProduct } from "../api/pensionProductsApi";
 import { RetirementWorkspaceScreen } from "./RetirementWorkspaceScreen";
 vi.mock("../components/ScenarioDraftPanel", () => ({
@@ -39,7 +39,7 @@ vi.mock("../api/clientsApi", () => ({
   createRecurringIncome: vi.fn(), updateRecurringIncome: vi.fn(), archiveRecurringIncome: vi.fn(),
   createRecurringExpense: vi.fn(), updateRecurringExpense: vi.fn(), archiveRecurringExpense: vi.fn(),
   createRetirementTimingWorkIntention: vi.fn(), updateRetirementTimingWorkIntention: vi.fn(),
-  updateEmploymentRecord: vi.fn(), createEmploymentRecord: vi.fn(), createHistoricalEmploymentSettlement: vi.fn(), updateGrant: vi.fn(), createGrantForEmployment: vi.fn(), linkGrantToEmployment: vi.fn(),
+  updateEmploymentRecord: vi.fn(), createEmploymentRecord: vi.fn(), createHistoricalEmploymentSettlement: vi.fn(), deleteEmploymentRecord: vi.fn(), updateGrant: vi.fn(), createGrantForEmployment: vi.fn(), linkGrantToEmployment: vi.fn(), deleteGrant: vi.fn(),
 }));
 vi.mock("../api/pensionProductsApi", () => ({
   listPensionProducts: vi.fn(),
@@ -117,6 +117,50 @@ beforeEach(() => {
 });
 
 describe("סביבת העבודה המקצועית החדשה", () => {
+
+  it("shows the authoritative component balance and keeps reported balance and gap at the end", async () => {
+    vi.mocked(listPensionProducts).mockResolvedValue([{ ...product(), start_date: "2010-03-04",
+      historical_employers: ["מעסיק היסטורי"], reported_product_total: "175.00" }]);
+    open();
+    const ledger = await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
+    const headers = within(ledger).getAllByRole("columnheader").map(node => node.textContent);
+    expect(headers.slice(0, 6)).toEqual(["תוכנית / פוליסה", "גוף מנהל", "תאריך התחלה", "סוג מוצר", "מעסיקים היסטוריים", "יתרה"]);
+    expect(headers.slice(-2)).toEqual(["יתרה מדווחת", "פער"]);
+    expect(within(ledger).getByText("סכום רכיבי הכספים")).toBeInTheDocument();
+    expect(within(ledger).getByText("04/03/2010")).toBeInTheDocument();
+    expect(within(ledger).getByText("מעסיק היסטורי")).toBeInTheDocument();
+  });
+
+  it("marks a component total unverified when source classification is unresolved", async () => {
+    vi.mocked(listPensionProducts).mockResolvedValue([{ ...product(), source_history: [{
+      checksum: "x", filename: "synthetic.xml", statement_date: "2026-09-30",
+      diagnostics: [{ code: "unmapped_layer", unresolved: true, value: "25.00" }],
+    }] }]);
+    open();
+    expect(await screen.findByText("טרם אומתה — קיימת אי־ודאות בסיווג")).toBeInTheDocument();
+    expect(screen.getByText("שכבת יתרה במקור לא מופתה לרכיב מקצועי")).toBeInTheDocument();
+  });
+
+  it("removes employment and grants only through their existing guarded endpoints", async () => {
+    vi.mocked(getEmploymentRecords).mockResolvedValue([{ employment_record_id: "e1", client_id: 1,
+      employer_name: "מעסיק בדיקה", work_start_date: "2020-01-01", work_end_date: "2021-01-01",
+      is_current: false, notes: null, exempt_grant_status: "recorded" }]);
+    vi.mocked(getGrants).mockResolvedValue([{ grant_id: "g1", client_id: 1, employment_record_id: "e1",
+      employer_name: "מעסיק בדיקה", employer_withholding_file_number: "1", employment_start_date: "2020-01-01",
+      employment_end_date: "2021-01-01", grant_receipt_date: "2021-02-01", exempt_grant_amount: "10.00" }]);
+    vi.mocked(deleteGrant).mockResolvedValue({});
+    vi.mocked(deleteEmploymentRecord).mockResolvedValue({});
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    open();
+    await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
+    fireEvent.click(screen.getByRole("button", { name: /3\. נתונים משלימים/ }));
+    fireEvent.change(await screen.findByLabelText("קטגוריית נתונים משלימים"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "הסר מענק" }));
+    await waitFor(() => expect(deleteGrant).toHaveBeenCalledWith(1, "g1"));
+    fireEvent.change(screen.getByLabelText("קטגוריית נתונים משלימים"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "הסר רשומת תעסוקה" }));
+    await waitFor(() => expect(deleteEmploymentRecord).toHaveBeenCalledWith(1, "e1"));
+  });
 
   it("blocks step and query navigation while scenario conversion input is unsaved", async () => {
     open();
@@ -585,6 +629,18 @@ describe("סביבת העבודה המקצועית החדשה", () => {
       work_end_date: null, is_current: true, notes: null,
     });
     expect(updateEmploymentRecord).not.toHaveBeenCalled();
+  });
+
+  it("keeps the grant add path visible in an empty grant category and starts its required employment period", async () => {
+    open();
+    await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
+    fireEvent.click(screen.getByRole("button", { name: "3. נתונים משלימים" }));
+    const categories = await screen.findByRole("combobox", { name: "קטגוריית נתונים משלימים" });
+    fireEvent.change(categories, { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "הוסף מענק דרך תקופת העסקה" }));
+    expect(categories).toHaveValue("0");
+    expect(screen.getByRole("heading", { name: "הוספת רשומת תעסוקה" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "מועסק כיום" })).not.toBeChecked();
   });
 
   it("creates a historical employment period and its recorded exempt grant in one request", async () => {

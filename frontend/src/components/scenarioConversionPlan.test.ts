@@ -79,6 +79,18 @@ describe("scenario portfolio-shaped conversion planning", () => {
     expect(source.components[reward]).toBe("100.00");
   });
 
+  it("allows any two positive actions in the three-way split without inventing the omitted action", () => {
+    const source = makeProduct("a", { [reward]: "100.00" });
+    const rows = buildPlanRows([source], []);
+    const key = selectPlanScope(rows, { productId: "a", code: reward })[0];
+    expect(buildSplitPlanDecisions(
+      rows, key, "", "", "30.00", "2029-03-01", "20.00", "2029-04-01",
+    )).toEqual([
+      expect.objectContaining({ action: "capital_asset", amount: "30.00", effective_date: "2029-03-01" }),
+      expect.objectContaining({ action: "capitalization_planned", amount: "20.00", effective_date: "2029-04-01" }),
+    ]);
+  });
+
   it("rejects an overallocated split and keeps each scenario isolated", () => {
     const source = makeProduct("a", { [reward]: "100.00" });
     const scenarioA = [decision(source, reward, "30.00")];

@@ -121,7 +121,7 @@ export function ClientListScreen() {
             <td><bdi>{client.birth_date ? formatIsoDate(client.birth_date) : "לא נמסר"}</bdi></td>
             <td>{heLabel(client.file_status)}</td>
             <td>{heLabel(client.professional_identification_status)}</td>
-            <td><Link to={`/clients/${client.client_id}/workspace`}>פתח תיק</Link></td>
+            <td><Link className="client-directory__open" to={`/clients/${client.client_id}/workspace`}>פתח תיק</Link></td>
           </tr>)}
           {!visible.length && <tr><td colSpan={6}>לא נמצאו לקוחות התואמים לסינון.</td></tr>}
           </tbody>

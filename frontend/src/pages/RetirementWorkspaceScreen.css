@@ -86,6 +86,10 @@
 }
 .professional-workspace__ledger tbody th { font-weight: 600; }
 .professional-workspace__ledger tbody th small { display: block; font-weight: normal; color: #7b8c9d; }
+.professional-workspace__balance small { display: block; margin-top: .25rem; color: #40566d; }
+.professional-workspace__balance.is-unverified { background: #fff8e6; }
+.professional-workspace__balance.is-missing { background: #f8eef0; }
+.professional-workspace__balance ul { margin: .35rem 0 0; padding-inline-start: 1.1rem; font-size: .78rem; color: #7a4a00; }
 .professional-workspace__ledger th:first-child,
 .professional-workspace__ledger td:first-child {
   position: sticky; right: 0; z-index: 2; min-width: 180px; max-width: 200px;

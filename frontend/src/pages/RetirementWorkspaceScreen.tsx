@@ -9,7 +9,7 @@ import { PlannerAssumptionsSection } from "./PlannerAssumptionsSection";
 import { RetirementPlanningFactsSection } from "./RetirementPlanningFactsSection";
 import { ActualCapitalizationsSection } from "./ActualCapitalizationsSection";
 import { PORTFOLIO_COMPONENT_COLUMNS } from "../components/portfolioComponentColumns";
-import { getClient, getEmploymentRecords, getGrants, getActualCapitalizations, getCapitalAssets, getRecurringIncomes, getRecurringExpenses, updateEmploymentRecord, createEmploymentRecord, createHistoricalEmploymentSettlement, type ExemptGrantStatus, updateGrant, createGrantForEmployment, linkGrantToEmployment, type GrantItem, type EmploymentRecordItem, type ClientDetailItem } from "../api/clientsApi";
+import { getClient, getEmploymentRecords, getGrants, getActualCapitalizations, getCapitalAssets, getRecurringIncomes, getRecurringExpenses, updateEmploymentRecord, createEmploymentRecord, createHistoricalEmploymentSettlement, deleteEmploymentRecord, type ExemptGrantStatus, updateGrant, createGrantForEmployment, linkGrantToEmployment, deleteGrant, type GrantItem, type EmploymentRecordItem, type ClientDetailItem } from "../api/clientsApi";
 import { listPensionProducts, savePensionProduct, type PensionProduct } from "../api/pensionProductsApi";
 import { heLabel } from "../i18n/he";
 import { HebrewDateInput } from "../components/HebrewDateInput";
@@ -51,6 +51,32 @@ function uniqueProductSelection(items: Selection[]): string | null {
   if (!items.length) return null;
   return items.every(item => item.productId === items[0].productId)
     ? items[0].productId : null;
+}
+
+function productMappingUncertain(product: PensionProduct): boolean {
+  return product.source_history?.some(source => source.diagnostics.some(diagnostic =>
+    diagnostic.code === "unmapped_layer" || diagnostic.code === "unmapped_product_type"
+    || diagnostic.code === "unmapped_fallback_role"
+    || (diagnostic.unresolved === true && diagnostic.state === "SOURCE_PRESENT_NONZERO_UNMAPPED"),
+  )) ?? false;
+}
+
+function mappingWarnings(product: PensionProduct): string[] {
+  const labels: Record<string, string> = {
+    unmapped_layer: "שכבת יתרה במקור לא מופתה לרכיב מקצועי",
+    unmapped_product_type: "סוג המוצר במקור אינו ממופה",
+    unmapped_fallback_role: "תפקיד הרכיב החלופי במקור אינו ממופה",
+  };
+  return [...new Set((product.source_history ?? []).flatMap(source => source.diagnostics)
+    .filter(diagnostic => diagnostic.unresolved === true
+      || diagnostic.state === "SOURCE_PRESENT_NONZERO_UNMAPPED")
+    .map(diagnostic => labels[diagnostic.code] ?? "יתרה במקור טרם מופתה לרכיב מקצועי"))];
+}
+
+function componentBalance(product: PensionProduct): { value: string | null; state: "verified" | "unverified" | "missing" } {
+  const value = product.reconciliation.product_component_sum;
+  if (value == null || value === "") return { value: null, state: "missing" };
+  return { value, state: productMappingUncertain(product) ? "unverified" : "verified" };
 }
 
 const WORKSPACE_STEPS: readonly Step[] = ["client", "portfolio", "supplement", "scenario", "results"];
@@ -349,6 +375,42 @@ export function RetirementWorkspaceScreen() {
       setGrantEdit(null);
       setGrantCreating(false);
       setGrantCreatingForPeriod(null);
+    } catch (reason) {
+      if (activeClient.current === clientId && grantSaveGeneration.current === generation) setGrantError(errorText(reason));
+    } finally {
+      if (activeClient.current === clientId && grantSaveGeneration.current === generation) setGrantSaving(false);
+    }
+  }
+
+  async function removeEmployment(record: EmploymentRecordItem) {
+    if (employmentSaving || grantSaving || activeClient.current !== clientId) return;
+    if (!window.confirm(`להסיר את תקופת ההעסקה אצל ${record.employer_name}?`)) return;
+    const generation = ++employmentSaveGeneration.current;
+    setEmploymentSaving(true);
+    setEmploymentError(null);
+    try {
+      await deleteEmploymentRecord(clientId, record.employment_record_id);
+      if (activeClient.current !== clientId || employmentSaveGeneration.current !== generation) return;
+      setSupplementGeneration(value => value + 1);
+    } catch (reason) {
+      if (activeClient.current === clientId && employmentSaveGeneration.current === generation) {
+        setEmploymentError(errorText(reason));
+      }
+    } finally {
+      if (activeClient.current === clientId && employmentSaveGeneration.current === generation) setEmploymentSaving(false);
+    }
+  }
+
+  async function removeGrant(record: GrantItem) {
+    if (employmentSaving || grantSaving || activeClient.current !== clientId) return;
+    if (!window.confirm(`להסיר את המענק של ${record.employer_name ?? "המעסיק"}?`)) return;
+    const generation = ++grantSaveGeneration.current;
+    setGrantSaving(true);
+    setGrantError(null);
+    try {
+      await deleteGrant(clientId, record.grant_id);
+      if (activeClient.current !== clientId || grantSaveGeneration.current !== generation) return;
+      setSupplementGeneration(value => value + 1);
     } catch (reason) {
       if (activeClient.current === clientId && grantSaveGeneration.current === generation) setGrantError(errorText(reason));
     } finally {
@@ -696,9 +758,11 @@ export function RetirementWorkspaceScreen() {
         <div ref={ledgerScrollRef} dir="rtl" className="professional-workspace__ledger" role="region" aria-label="טבלת רכיבים נגללת" tabIndex={0}>
           <table>
             <thead>
-              <tr><th scope="col">תוכנית / פוליסה</th><th scope="col">גוף מנהל</th><th scope="col">יתרה מדווחת</th>
+              <tr><th scope="col">תוכנית / פוליסה</th><th scope="col">גוף מנהל</th>
+                <th scope="col">תאריך התחלה</th><th scope="col">סוג מוצר</th><th scope="col">מעסיקים היסטוריים</th>
+                <th scope="col">יתרה</th>
                 {columns.map(([code, label]) => <th key={code} scope="col" title={label}>{label}</th>)}
-                <th scope="col">פער</th>
+                <th scope="col">יתרה מדווחת</th><th scope="col">פער</th>
               </tr>
             </thead>
             <tbody>
@@ -707,7 +771,22 @@ export function RetirementWorkspaceScreen() {
                 <th scope="row"><strong>{product.product_name}</strong><small>חשבון {product.account_reference ?? "לא נמסר"}</small>
                 </th>
                 <td>{product.provider_name ?? "לא נמסר"}</td>
-                <td><bdi>{money(product.reported_product_total)}</bdi></td>
+                <td>{formatIsoDate(product.start_date) || "לא נמסר"}</td>
+                <td>{product.product_type || "לא נמסר"}</td>
+                <td>{product.historical_employers.length ? product.historical_employers.join(", ") : "לא נמסר"}</td>
+                {(() => {
+                  const balance = componentBalance(product);
+                  const warnings = mappingWarnings(product);
+                  return <td className={`professional-workspace__balance is-${balance.state}`}>
+                    <bdi>{money(balance.value)}</bdi>
+                    <small>{balance.state === "verified" ? "סכום רכיבי הכספים"
+                      : balance.state === "unverified" ? "טרם אומתה — קיימת אי־ודאות בסיווג"
+                      : "נתון חסר — אין להציג כאפס"}</small>
+                    {warnings.length > 0 && <ul aria-label="התרעות מיפוי למוצר">
+                      {warnings.map(warning => <li key={warning}>{warning}</li>)}
+                    </ul>}
+                  </td>;
+                })()}
                 {columns.map(([code, label]) => {
                   const value = product.components[code];
                   const selected = selection.some(item => item.productId === product.product_id && item.code === code);
@@ -720,9 +799,13 @@ export function RetirementWorkspaceScreen() {
                     <bdi>{money(value)}</bdi>
                   </button>}</td>;
                 })}
-                <td><bdi>{money(product.reconciliation.product_discrepancy)}</bdi></td>
+                <td><bdi>{money(product.reported_product_total)}</bdi></td>
+                <td><bdi>{money(product.reconciliation.product_discrepancy)}</bdi>
+                  <small>{product.reconciliation.product_discrepancy == null ? "לא ניתן לחשב פער"
+                    : Number(product.reconciliation.product_discrepancy) === 0 ? "ללא פער כספי" : "פער כספי"}</small>
+                </td>
               </tr>})}
-              {shownProducts.length === 0 && <tr><td colSpan={columns.length + 4}>אין מוצרים התואמים לסינון.</td></tr>}
+              {shownProducts.length === 0 && <tr><td colSpan={columns.length + 9}>אין מוצרים התואמים לסינון.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -835,7 +918,7 @@ export function RetirementWorkspaceScreen() {
           {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
             (supplementCategory === null || supplementCategory === index) && <section key={label} className={supplement.groups[index].length ? "has-records" : "is-empty"}>
               <h2>{label} ({supplement.groups[index].length})</h2>
-              {index === 0 && <p>אפשר להוסיף או לתקן רשומת תעסוקה כאן. מחיקה במסך המלא.
+              {index === 0 && <p>אפשר להוסיף, לתקן ולהסיר רשומת תעסוקה כאן. תקופה שאליה מקושר מענק מוגנת מהסרה.
                 <button type="button" disabled={employmentSaving || grantSaving} onClick={() => {
                   if (employmentEdit || grantEdit) {
                     setError("יש לשמור או לבטל את העריכה הפתוחה לפני הוספת רשומה.");
@@ -850,7 +933,21 @@ export function RetirementWorkspaceScreen() {
                   });
                   setSupplementCategory(0);
                 }}>הוסף רשומת תעסוקה</button></p>}
-              {index === 1 && <p>ריכוז מענקים מדווחים לתצוגה ובקרה. יצירת מענק חדש מתבצעת מתוך תקופת העסקה היסטורית; מענקים ישנים שלא שויכו נשארים גלויים עד לשיוך מפורש.</p>}
+              {index === 1 && <p>ריכוז מענקים מדווחים לתצוגה ובקרה. יצירת מענק חדש מתבצעת מתוך תקופת העסקה היסטורית; מענקים ישנים שלא שויכו נשארים גלויים עד לשיוך מפורש.
+                <button type="button" disabled={employmentSaving || grantSaving} onClick={() => {
+                  if (employmentEdit || grantEdit) {
+                    setError("יש לשמור או לבטל את העריכה הפתוחה לפני הוספת רשומה.");
+                    return;
+                  }
+                  setError(null);
+                  setEmploymentError(null);
+                  setEmploymentCreating(true);
+                  setEmploymentEdit({
+                    employment_record_id: "", client_id: clientId, employer_name: "",
+                    work_start_date: "", work_end_date: null, is_current: false, notes: null,
+                  });
+                  setSupplementCategory(0);
+                }}>הוסף מענק דרך תקופת העסקה</button></p>}
               {index === 0 ? <p>עריכת תקופות תעסוקה והתחשבנות מתבצעת כאן, באמצעות כפתור "תקן רשומת תעסוקה" בכל תקופה.</p>
                 : index === 1 ? <p>תיקון מענקים מתוך הרשימה. מענק חדש נוצר מתקופת העסקה מתאימה.</p>
                 : <p>הוספה ועריכה של נתונים בקטגוריה זו זמינות כאן, ללא מעבר למסך אחר.</p>}
@@ -858,7 +955,9 @@ export function RetirementWorkspaceScreen() {
                 {supplement.groups[index].map((item, itemIndex) => <li key={itemIndex}>
                   <strong>{item.title}</strong> <span>{item.detail}</span>
                   {index === 1 && grantRecords[itemIndex] && <button type="button" disabled={grantSaving} onClick={() => openSupplementEditor("grant", itemIndex)}>תקן מענק</button>}
+                  {index === 1 && grantRecords[itemIndex] && <button type="button" disabled={grantSaving || employmentSaving} onClick={() => void removeGrant(grantRecords[itemIndex])}>הסר מענק</button>}
                   {index === 0 && employmentRecords[itemIndex] && <button type="button" disabled={employmentSaving} onClick={() => openSupplementEditor("employment", itemIndex)}>תקן רשומת תעסוקה</button>}
+                  {index === 0 && employmentRecords[itemIndex] && <button type="button" disabled={employmentSaving || grantSaving} onClick={() => void removeEmployment(employmentRecords[itemIndex])}>הסר רשומת תעסוקה</button>}
                   {index === 0 && employmentRecords[itemIndex] && !employmentRecords[itemIndex].is_current && <p>
                     מצב מענק פטור: {({
                       not_reviewed: "טרם נבדק", none: "לא התקבל מענק פטור",

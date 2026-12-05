@@ -86,6 +86,26 @@ it("saves a split with separate exact amounts and dates and leaves the residual 
   expect(p.components[second]).toBe("200.00");
 });
 
+it("can split one balance across pension, capital allocation and planned capitalization", async () => {
+  const onApply = vi.fn().mockResolvedValue(true);
+  const p = product("p1", "Program A", { [second]: "200.00" });
+  render(<ScenarioConversionMatrix products={[p]} scenario={scenario} disabled={false}
+    busy={false} onApply={onApply} />);
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
+  fireEvent.change(screen.getByLabelText("יעד ההמרה"), { target: { value: "split" } });
+  fireEvent.change(screen.getByLabelText("סכום לקצבה (₪)"), { target: { value: "75.00" } });
+  fireEvent.change(screen.getByLabelText("מועד תחילת קצבה מתוכנן"), { target: { value: "01/05/2028" } });
+  fireEvent.change(screen.getByLabelText("סכום לנכס הוני (₪)"), { target: { value: "25.00" } });
+  fireEvent.change(screen.getByLabelText("מועד הקצאה לנכס הוני"), { target: { value: "15/06/2029" } });
+  fireEvent.change(screen.getByLabelText("סכום להיוון מתוכנן (₪)"), { target: { value: "20.00" } });
+  fireEvent.change(screen.getByLabelText("מועד היוון מתוכנן"), { target: { value: "20/06/2029" } });
+  fireEvent.click(screen.getByRole("button", { name: "שמור פיצול בחלופה" }));
+  await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
+  expect(onApply.mock.calls[0][0].map((row: { action: string; amount: string }) => [row.action, row.amount])).toEqual([
+    ["pension", "75.00"], ["capital_asset", "25.00"], ["capitalization_planned", "20.00"],
+  ]);
+});
+
 it("blocks an overallocated split before invoking the draft writer", async () => {
   const onApply = vi.fn().mockResolvedValue(true);
   const p = product("p1", "Program A", { [second]: "100.00" });

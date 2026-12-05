@@ -245,32 +245,14 @@ export function ActualCapitalizationsSection({ parsedClientId, clientName = null
     );
   }
 
-  if (isNotFound) {
-    return (
-      <section>
-        <h2>היוונים בפועל</h2>
-        <p>מזהה לקוח: {Number.isInteger(parsedClientId) && parsedClientId > 0 ? parsedClientId : "לא ידוע"}</p>
-        {clientName ? <p>שם הלקוח: {clientName}</p> : null}
-        <p>היוונים בפועל עדיין אינם זמינים ללקוח זה.</p>
-        <p>
-          <Link to={grantsPath} state={backState}>חזרה למענקים</Link>
-        </p>
-        <p>
-          <Link to={fixationParametersPath} state={backState}>המשך לנתוני קיבוע זכויות</Link>
-        </p>
-        <p>
-          <Link to={detailPath}>חזרה לפרטי הלקוח</Link>
-        </p>
-      </section>
-    );
-  }
-
   return (
     <section>
       <h2>היוונים בפועל</h2>
       <p>מזהה לקוח: {parsedClientId}</p>
       {clientName ? <p>שם הלקוח: {clientName}</p> : null}
-      {errorMessage !== null ? (
+      {isNotFound ? (
+        <p>לא נמצאו היוונים בפועל. ניתן להוסיף את הרשומה הראשונה.</p>
+      ) : errorMessage !== null ? (
         <>
           <p>לא ניתן לטעון את ההיוונים בפועל.</p>
           <p>{errorMessage}</p>

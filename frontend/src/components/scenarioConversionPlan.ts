@@ -131,24 +131,31 @@ export function buildSplitPlanDecisions(
   pensionDate: string,
   capitalAssetAmount: string,
   capitalAssetDate: string,
+  capitalizationAmount = "",
+  capitalizationDate = "",
 ): DraftDecisionInput[] {
   const lookup = new Map(rows.flatMap(row => row.cells.map(cell => [cell.key, cell] as const)));
   const cell = lookup.get(selectedKey);
-  const pension = planCents(pensionAmount);
-  const capital = planCents(capitalAssetAmount);
+  const pension = pensionAmount === "" ? 0n : planCents(pensionAmount);
+  const capital = capitalAssetAmount === "" ? 0n : planCents(capitalAssetAmount);
+  const capitalization = capitalizationAmount === "" ? 0n : planCents(capitalizationAmount);
   if (!cell || !cell.componentId || cell.blocked || cell.available === null || cell.available <= 0n) {
     throw Error("היתרה שנבחרה אינה זמינה לפיצול. יש לטעון מחדש.");
   }
-  if (pension === null || pension <= 0n || capital === null || capital <= 0n) {
-    throw Error("כל חלק בפיצול חייב להיות סכום חיובי עם עד שתי ספרות אחרי הנקודה.");
+  if (pension === null || pension < 0n || capital === null || capital < 0n
+      || capitalization === null || capitalization < 0n) {
+    throw Error("כל חלק בפיצול חייב להיות סכום לא שלילי עם עד שתי ספרות אחרי הנקודה.");
   }
-  if (pension + capital > cell.available) {
+  const parts = [pension, capital, capitalization].filter(amount => amount > 0n);
+  if (parts.length < 2) throw Error("יש להזין לפחות שתי פעולות חיוביות לצורך פיצול.");
+  if (pension + capital + capitalization > cell.available) {
     throw Error("סכומי הפיצול חורגים מהיתרה הפנויה של הרכיב.");
   }
-  return [
-    buildPlanDecisions(rows, [selectedKey], "pension", pensionDate, planMoney(pension))[0],
-    buildPlanDecisions(
-      rows, [selectedKey], "capital_asset", capitalAssetDate, planMoney(capital),
-    )[0],
-  ];
+  const result: DraftDecisionInput[] = [];
+  if (pension > 0n) result.push(buildPlanDecisions(rows, [selectedKey], "pension", pensionDate, planMoney(pension))[0]);
+  if (capital > 0n) result.push(buildPlanDecisions(rows, [selectedKey], "capital_asset", capitalAssetDate, planMoney(capital))[0]);
+  if (capitalization > 0n) result.push(buildPlanDecisions(
+    rows, [selectedKey], "capitalization_planned", capitalizationDate, planMoney(capitalization),
+  )[0]);
+  return result;
 }

@@ -50,6 +50,8 @@ export function ScenarioConversionMatrix({
   const [splitPensionDate, setSplitPensionDate] = useState("");
   const [splitCapitalAmount, setSplitCapitalAmount] = useState("");
   const [splitCapitalDate, setSplitCapitalDate] = useState("");
+  const [splitCapitalizationAmount, setSplitCapitalizationAmount] = useState("");
+  const [splitCapitalizationDate, setSplitCapitalizationDate] = useState("");
   const [rowDates, setRowDates] = useState<Record<string, string>>({});
   const [rowAmounts, setRowAmounts] = useState<Record<string, string>>({});
   const [issue, setIssue] = useState<string | null>(null);
@@ -57,6 +59,7 @@ export function ScenarioConversionMatrix({
   const pendingInput = chosen.length > 0 || saving || when !== "" || partial !== ""
     || splitPensionAmount !== "" || splitPensionDate !== ""
     || splitCapitalAmount !== "" || splitCapitalDate !== ""
+    || splitCapitalizationAmount !== "" || splitCapitalizationDate !== ""
     || target !== "pension" || Object.keys(rowDates).length > 0 || Object.keys(rowAmounts).length > 0;
   useEffect(() => {
     onDirtyChange?.(pendingInput);
@@ -68,9 +71,14 @@ export function ScenarioConversionMatrix({
   );
   const total = selectedCells.reduce((sum, cell) => sum + (cell.available ?? 0n), 0n);
   const unable = disabled || busy || saving;
+  const splitParts = [
+    [splitPensionAmount, splitPensionDate],
+    [splitCapitalAmount, splitCapitalDate],
+    [splitCapitalizationAmount, splitCapitalizationDate],
+  ] as const;
   const datesReady = target === "split"
-    ? chosen.length === 1 && !!splitPensionDate && !!splitCapitalDate
-      && !!splitPensionAmount && !!splitCapitalAmount
+    ? chosen.length === 1 && splitParts.filter(([amount]) => amount !== "").length >= 2
+      && splitParts.every(([amount, date]) => amount === "" || !!date)
     : chosen.length === 1 ? !!when : chosen.length > 1
       && chosen.every(key => !!(rowDates[key] ?? when));
 
@@ -134,7 +142,7 @@ export function ScenarioConversionMatrix({
       const decisions = target === "split"
         ? buildSplitPlanDecisions(
             rows, chosen[0] ?? "", splitPensionAmount, splitPensionDate,
-            splitCapitalAmount, splitCapitalDate,
+            splitCapitalAmount, splitCapitalDate, splitCapitalizationAmount, splitCapitalizationDate,
           )
         : chosen.length > 1
           ? chosen.flatMap(key => buildPlanDecisions(
@@ -156,6 +164,8 @@ export function ScenarioConversionMatrix({
         setSplitPensionDate("");
         setSplitCapitalAmount("");
         setSplitCapitalDate("");
+        setSplitCapitalizationAmount("");
+        setSplitCapitalizationDate("");
         setRowDates({});
         setRowAmounts({});
         setScope("רכיב בודד");
@@ -270,7 +280,7 @@ export function ScenarioConversionMatrix({
           <option value="pension">לקצבה</option>
           <option value="capitalization_planned">היוון מתוכנן (תקבול אינו מחושב)</option>
           <option value="capital_asset">הקצאה לנכס הוני — לא משיכה או היוון</option>
-          <option value="split" disabled={chosen.length !== 1}>פיצול בין קצבה לנכס הוני</option>
+          <option value="split" disabled={chosen.length !== 1}>פיצול בין פעולות תכנון</option>
         </select>
       </label>
       {target !== "split" && <label>{chosen.length > 1 ? "ברירת מחדל לתאריך ביצוע" : "תאריך ביצוע מתוכנן"}
@@ -293,6 +303,10 @@ export function ScenarioConversionMatrix({
           disabled={unable} onChange={event => setSplitCapitalAmount(event.target.value)} /></label>
         <label>מועד הקצאה לנכס הוני <HebrewDateInput value={splitCapitalDate}
           disabled={unable} onChange={setSplitCapitalDate} /></label>
+        <label>סכום להיוון מתוכנן (₪) <input inputMode="decimal" value={splitCapitalizationAmount}
+          disabled={unable} onChange={event => setSplitCapitalizationAmount(event.target.value)} /></label>
+        <label>מועד היוון מתוכנן <HebrewDateInput value={splitCapitalizationDate}
+          disabled={unable} onChange={setSplitCapitalizationDate} /></label>
       </div>}
       {target !== "split" && chosen.length > 1 && <div className="scenario-conversion__bulk-detail"
         aria-label="תזמון המרות לפי רכיב">
@@ -323,6 +337,7 @@ export function ScenarioConversionMatrix({
         setChosen([]); setPartial(""); setWhen(""); setTarget("pension");
         setSplitPensionAmount(""); setSplitPensionDate("");
         setSplitCapitalAmount(""); setSplitCapitalDate("");
+        setSplitCapitalizationAmount(""); setSplitCapitalizationDate("");
         setRowDates({}); setRowAmounts({}); setIssue(null);
       }}>בטל בחירה</button>}
       {issue && <p className="scenario-conversion__error" role="alert">{issue}</p>}

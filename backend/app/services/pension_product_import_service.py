@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.models.pension_product import COMPONENT_CODES, PensionProduct, PensionProductComponent, PensionProductSourceLink
 from app.schemas.pension_product import ProductMetadata, ProductUpdate, exact_money
-from app.services.pension_product_service import PensionProductError, _update_locked, audit, component_balances, import_product_responses, lock_client
+from app.services.pension_product_service import PensionProductError, _record_product_audit, _update_locked, audit, component_balances, import_product_responses, lock_client
 
 
 ROLE_CODES = {"2": "עובד", "8": "עובד", "3": "מעביד", "9": "מעביד"}
@@ -560,6 +560,35 @@ def _prepare_batch(files: list[tuple[str, bytes]], timings: dict | None = None) 
     return batch_identity, [grouped[key] for key in sorted(grouped)], diagnostics
 
 
+def _new_import_product(client_id, account, actor):
+    return PensionProduct(
+        product_id=uuid4().hex, client_id=client_id, source_kind="imported",
+        source_identity=account["identity"], version=1, created_by=actor, updated_by=actor,
+        **account["metadata"].model_dump(),
+    )
+
+
+def _import_components(product, account):
+    return [
+        PensionProductComponent(
+            component_id=uuid4().hex, product_id=product.product_id, component_code=code, balance=value,
+        )
+        for code, value in account["components"].items()
+    ]
+
+
+def _import_source_links(client_id, product, account, batch_identity):
+    return [
+        PensionProductSourceLink(
+            source_link_id=uuid4().hex, client_id=client_id, product_id=product.product_id,
+            source_identity=account["identity"], checksum=source["checksum"], batch_identity=batch_identity,
+            filename=source["filename"][:255], raw_content=source["raw"],
+            statement_date=source["statement_date"], diagnostics=source["diagnostics"],
+        )
+        for source in account["sources"]
+    ]
+
+
 def import_source_batch(db: Session, client_id: int, files: list[tuple[str, bytes]], actor: str) -> dict:
     """The sole professional import engine; caller owns the single transaction."""
     timings: dict[str, float] = {}
@@ -589,10 +618,35 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
 
     # All existing-product checks and request validation precede any product,
     # component, source-link or audit mutation.
+    identities = [account["identity"] for account in accounts]
+    existing = {}
+    for start in range(0, len(identities), 500):
+        rows = db.scalars(select(PensionProduct).where(
+            PensionProduct.client_id == client_id,
+            PensionProduct.source_identity.in_(identities[start:start + 500]),
+        ).order_by(PensionProduct.source_identity).with_for_update().execution_options(populate_existing=True))
+        existing.update({product.source_identity: product for product in rows})
+
+    if not existing and len(accounts) > 1:
+        # Fresh accounts do not depend on each other. Keep the audit snapshot
+        # after canonical balances are stored, but before linking this upload.
+        products = [_new_import_product(client_id, account, actor) for account in accounts]
+        db.add_all(products)
+        db.flush()
+        for account, product in zip(accounts, products, strict=True):
+            db.add_all(_import_components(product, account))
+        db.flush()
+        snapshots = import_product_responses(db, client_id, products)
+        for account, product, snapshot in zip(accounts, products, snapshots, strict=True):
+            _record_product_audit(db, product, "import", actor, snapshot)
+            db.add_all(_import_source_links(client_id, product, account, batch_identity))
+        db.flush()
+        return response(products)
+
     plan = []
     for account in accounts:
         metadata = account["metadata"]
-        product = db.scalar(select(PensionProduct).where(PensionProduct.client_id == client_id, PensionProduct.source_identity == account["identity"]).with_for_update().execution_options(populate_existing=True))
+        product = existing.get(account["identity"])
         request = None
         if product:
             if metadata.statement_date is None or product.statement_date is None or metadata.statement_date <= product.statement_date:
@@ -603,20 +657,16 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
         plan.append((account, product, request))
     products = []
     for account, product, request in plan:
-        metadata = account["metadata"]
         if product:
             product = _update_locked(db, client_id, product.product_id, request, actor)
         else:
-            product = PensionProduct(product_id=uuid4().hex, client_id=client_id, source_kind="imported", source_identity=account["identity"], version=1, created_by=actor, updated_by=actor, **metadata.model_dump())
+            product = _new_import_product(client_id, account, actor)
             db.add(product)
             db.flush()
-            db.add_all([PensionProductComponent(component_id=uuid4().hex, product_id=product.product_id, component_code=code, balance=value) for code, value in account["components"].items()])
+            db.add_all(_import_components(product, account))
             db.flush()
             audit(db, product, "import", actor)
-        for source in account["sources"]:
-            db.add(PensionProductSourceLink(source_link_id=uuid4().hex, client_id=client_id, product_id=product.product_id,
-                source_identity=account["identity"], checksum=source["checksum"], batch_identity=batch_identity,
-                filename=source["filename"][:255], raw_content=source["raw"], statement_date=source["statement_date"], diagnostics=source["diagnostics"]))
+        db.add_all(_import_source_links(client_id, product, account, batch_identity))
         db.flush()
         products.append(product)
     return response(products)

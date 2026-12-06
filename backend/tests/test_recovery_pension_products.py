@@ -335,3 +335,43 @@ def test_api_import_atomic_rollback(api, engine):
         assert db.scalar(select(func.count()).select_from(PensionProduct)) == 1
         assert db.scalar(select(func.count()).select_from(PensionProductComponent)) == 11
         assert db.scalar(select(func.count()).select_from(PensionProductSourceLink)) == 1
+
+
+def test_b07_new_batch_rolls_back_after_source_link_write(engine):
+    payload = [(f'{key}.xml', source(account=key)) for key in ('A', 'B')]
+    def fail_after_insert(db, context):
+        if any(isinstance(row, PensionProductSourceLink) for row in db.new):
+            raise RuntimeError("synthetic source link interruption")
+
+    with Session(engine) as db:
+        event.listen(db, "after_flush", fail_after_insert)
+        with pytest.raises(RuntimeError, match="synthetic source link interruption"):
+            with db.begin():
+                import_source_batch(db, 1, payload, "synthetic-test")
+    with Session(engine) as db, db.begin():
+        for model in (PensionProduct, PensionProductComponent, PensionProductAuditEvent, PensionProductSourceLink):
+            assert db.scalar(select(func.count()).select_from(model)) == 0
+        assert import_source_batch(db, 1, payload, "synthetic-test")["product_count"] == 2
+
+
+def test_b07_mixed_new_and_updated_accounts_keep_version_and_audit(engine):
+    first = [('a.xml', source(account='A'))]
+    with Session(engine) as db, db.begin():
+        aid = import_source_batch(db, 1, first, 'synthetic-test')['products'][0]['product_id']
+    mixed = [
+        ('a-new.xml', source(account='A', statement='20260902', layers=layer('2', '1', '17.00'))),
+        ('b.xml', source(account='B')),
+    ]
+    with Session(engine) as db, db.begin():
+        result = import_source_batch(db, 1, mixed, 'synthetic-test')['products']
+        by_account = {p['account_reference']: p for p in result}
+        assert by_account['A']['product_id'] == aid
+        assert by_account['A']['version'] == 2 and by_account['B']['version'] == 1
+        assert by_account['A']['components'][COMPONENT_CODES[5]] == '17.00'
+        assert result == [product_response(db, db.get(PensionProduct, p['product_id'])) for p in result]
+        saves = list(db.scalars(select(PensionProductAuditEvent).where(
+            PensionProductAuditEvent.action == 'save',
+        )))
+        assert len(saves) == 1
+        assert saves[0].snapshot['source_history'][0]['filename'] == 'a.xml'
+        assert len(saves[0].snapshot['source_history']) == 1

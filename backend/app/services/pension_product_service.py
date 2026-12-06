@@ -142,7 +142,10 @@ def _json_snapshot(value):
 
 
 def audit(db: Session, product: PensionProduct, action: str, actor: str, *, operation: dict | None = None) -> None:
-    snapshot = product_response(db, product)
+    _record_product_audit(db, product, action, actor, product_response(db, product), operation=operation)
+
+
+def _record_product_audit(db, product, action, actor, snapshot, *, operation=None):
     if operation is not None:
         snapshot["operation"] = _json_snapshot(operation)
     db.add(PensionProductAuditEvent(event_id=uuid4().hex, client_id=product.client_id, product_id=product.product_id, action=action, version=product.version, snapshot=snapshot, actor=actor))

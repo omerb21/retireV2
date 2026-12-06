@@ -99,8 +99,19 @@ def test_b07_batched_import_response_on_pg16(pg16):
         (f"b07-{i}.xml", wrapper + b"".join(b"<Account>" + value + b"</Account>" for value in accounts[i:i + 2]) + b"</Root>")
         for i in range(0, 12, 2)
     ]
-    with factory.begin() as db:
-        result = import_source_batch(db, 7, files, "synthetic-test")
+    intake_statements = []
+    def record_intake(conn, cursor, statement, parameters, context, executemany):
+        intake_statements.append(statement)
+    event.listen(scoped, "before_cursor_execute", record_intake)
+    try:
+        with factory.begin() as db:
+            result = import_source_batch(db, 7, files, "synthetic-test")
+    finally:
+        event.remove(scoped, "before_cursor_execute", record_intake)
+    # Count driver execution calls for the whole fresh import, not only its response.
+    assert 0 < len(intake_statements) <= 25, len(intake_statements)
+    print(f"B-07 fresh import, 6 files and 12 accounts: {len(intake_statements)} driver calls")
+    with factory() as db:
         assert result["product_count"] == 12
         products = [db.get(PensionProduct, item["product_id"]) for item in result["products"]]
         assert result["products"] == [product_response(db, product) for product in products]
@@ -130,6 +141,8 @@ def test_b07_batched_import_response_on_pg16(pg16):
             PensionProductAuditEvent.product_id.in_([p.product_id for p in products]),
         )).all()
         assert len(events) == 12
-        assert all(row.snapshot["source_history"] == [] for row in events)
+        by_product = {item["product_id"]: item for item in result["products"]}
+        assert all(row.snapshot == {**by_product[row.product_id], "source_history": []} for row in events)
+        assert all(row.action == "import" and row.version == 1 and row.client_id == 7 for row in events)
         replay = import_source_batch(db, 7, files, "synthetic-test")["products"]
         assert {p["product_id"]: p for p in replay} == {p["product_id"]: p for p in result["products"]}

@@ -7,6 +7,7 @@ writer reservation with a no-op client UPDATE. Version checks remain mandatory.
 from __future__ import annotations
 
 import hashlib
+from collections import defaultdict
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -53,26 +54,74 @@ def get_product(db: Session, client_id: int, product_id: str, *, locked: bool = 
 
 def component_balances(db: Session, product_id: str) -> dict:
     rows = db.scalars(select(PensionProductComponent).where(PensionProductComponent.product_id == product_id).execution_options(populate_existing=True)).all()
+    return _validated_balances(rows)
+
+
+def _validated_balances(rows) -> dict:
     if len(rows) != 11 or {row.component_code for row in rows} != set(COMPONENT_CODES):
         raise PensionProductError("CANONICAL_SOURCE_INVALID", "נתוני הרכיבים אינם שלמים")
     return {row.component_code: row.balance for row in rows}
 
 
 def product_response(db: Session, product: PensionProduct) -> dict:
-    from app.services.canonical_conversion_matrix import destinations, MATRIX_VERSION
     balances = component_balances(db, product.product_id)
+    components = db.scalars(select(PensionProductComponent).where(
+        PensionProductComponent.product_id == product.product_id,
+    ).order_by(PensionProductComponent.component_code)).all()
+    history = db.scalars(select(PensionProductSourceLink).where(
+        PensionProductSourceLink.client_id == product.client_id,
+        PensionProductSourceLink.product_id == product.product_id,
+    ).order_by(PensionProductSourceLink.created_at, PensionProductSourceLink.source_link_id)).all()
+    return _serialize_product_response(product, balances, components, history)
+
+
+def import_product_responses(db: Session, client_id: int, products: list[PensionProduct]) -> list[dict]:
+    """Read import responses after source links are flushed, not audit snapshots."""
+    if not products:
+        return []
+    if any(product.client_id != client_id for product in products):
+        raise PensionProductError("PRODUCT_NOT_FOUND", "המוצר לא נמצא", 404)
+    ids = [product.product_id for product in products]
+    components = defaultdict(list)
+    history = defaultdict(list)
+    for row in db.scalars(select(PensionProductComponent).where(
+        PensionProductComponent.product_id.in_(ids),
+    ).order_by(PensionProductComponent.product_id, PensionProductComponent.component_code)
+      .execution_options(populate_existing=True)):
+        components[row.product_id].append(row)
+    for row in db.execute(select(
+        PensionProductSourceLink.product_id, PensionProductSourceLink.checksum,
+        PensionProductSourceLink.filename, PensionProductSourceLink.statement_date,
+        PensionProductSourceLink.diagnostics,
+    ).where(
+        PensionProductSourceLink.client_id == client_id,
+        PensionProductSourceLink.product_id.in_(ids),
+    ).order_by(PensionProductSourceLink.product_id, PensionProductSourceLink.created_at,
+               PensionProductSourceLink.source_link_id)):
+        history[row.product_id].append(row)
+    return [
+        _serialize_product_response(
+            product, _validated_balances(components[product.product_id]),
+            components[product.product_id], history[product.product_id],
+        )
+        for product in products
+    ]
+
+
+def _serialize_product_response(product, balances, components, history) -> dict:
+    from app.services.canonical_conversion_matrix import destinations, MATRIX_VERSION
     response = {column.name: getattr(product, column.name) for column in PensionProduct.__table__.columns}
     response["components"] = balances
     response["conversion_matrix_version"] = MATRIX_VERSION
     response["conversion_components"] = [
         {"component_id": row.component_id, "component_code": row.component_code,
          "balance": row.balance, "allowed_destinations": destinations(row.component_code, product.product_type)}
-        for row in db.scalars(select(PensionProductComponent).where(PensionProductComponent.product_id == product.product_id).order_by(PensionProductComponent.component_code))
+        for row in components
     ]
     response["reconciliation"] = reconcile(balances, product.reported_product_total, product.reported_rewards_total, product.reported_severance_total)
     response["source_history"] = [
         {"checksum": row.checksum, "filename": row.filename, "statement_date": row.statement_date, "diagnostics": row.diagnostics}
-        for row in db.scalars(select(PensionProductSourceLink).where(PensionProductSourceLink.client_id == product.client_id, PensionProductSourceLink.product_id == product.product_id).order_by(PensionProductSourceLink.created_at, PensionProductSourceLink.source_link_id))
+        for row in history
     ]
     # Decimal strings preserve all 20 digits through JSON and the browser.
     return _json_snapshot(response)

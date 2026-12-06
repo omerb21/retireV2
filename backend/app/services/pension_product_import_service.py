@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.models.pension_product import COMPONENT_CODES, PensionProduct, PensionProductComponent, PensionProductSourceLink
 from app.schemas.pension_product import ProductMetadata, ProductUpdate, exact_money
-from app.services.pension_product_service import PensionProductError, _update_locked, audit, component_balances, lock_client, product_response
+from app.services.pension_product_service import PensionProductError, _update_locked, audit, component_balances, import_product_responses, lock_client
 
 
 ROLE_CODES = {"2": "עובד", "8": "עובד", "3": "מעביד", "9": "מעביד"}
@@ -573,7 +573,7 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
     )))
     def response(products):
         return {"batch_identity": batch_identity, "file_count": len(files), "product_count": len(products),
-                "products": [product_response(db, product) for product in products], "diagnostics": diagnostics,
+                "products": import_product_responses(db, client_id, products), "diagnostics": diagnostics,
                 "timings_ms": {**timings, "database_phase_ms": round(
                     (perf_counter() - persistence_started) * 1000, 2)}}
     if previous:

@@ -190,6 +190,31 @@ def test_import_idempotency_newer_and_raw_checksum(engine):
         assert db.scalar(select(func.count()).select_from(PensionProductSourceLink)) == 2
 
 
+def test_import_batch_read_matches_canonical_response_and_keeps_audit_history(engine):
+    from app.services.pension_product_service import import_product_responses
+
+    with Session(engine) as db, db.begin():
+        raw = source(account="B")
+        other = import_source_batch(db, 2, [("different-client.xml", raw)], "test")["products"][0]
+        payload = [("b.xml", raw), ("a.xml", source(account="A"))]
+        result = import_source_batch(db, 1, payload, "test")["products"]
+        products = [db.get(PensionProduct, item["product_id"]) for item in result]
+        assert result == [product_response(db, p) for p in products]
+        assert all(len(item["source_history"]) == 1 for item in result)
+        assert not any(entry["filename"] == "different-client.xml" for item in result for entry in item["source_history"])
+
+        audit_events = db.scalars(select(PensionProductAuditEvent).where(
+            PensionProductAuditEvent.product_id.in_([p.product_id for p in products]),
+        )).all()
+        assert len(audit_events) == 2
+        assert all(event.snapshot["source_history"] == [] for event in audit_events)
+
+        replay = import_source_batch(db, 1, payload, "test")["products"]
+        assert {p["product_id"]: p for p in replay} == {p["product_id"]: p for p in result}
+        with pytest.raises(PensionProductError, match="המוצר לא נמצא"):
+            import_product_responses(db, 1, [db.get(PensionProduct, other["product_id"])])
+
+
 def test_reader_queries_canonical_only_and_conversion_closed(engine):
     statements = []
     with Session(engine) as db, db.begin():

@@ -72,3 +72,58 @@ def test_real_pg16_unified_workflow_consumer_version_month_and_no_source_writes(
         app.state.stage6_preview_enabled = False
         assert api.get(endpoint, params={"expected_version": 1}).status_code == 404
     assert source_state() == before
+
+
+def test_b07_batched_import_response_on_pg16(pg16):
+    from sqlalchemy import event, text
+
+    from app.models.pension_product import PensionProductAuditEvent, PensionProductSourceLink
+    from app.services.pension_product_import_service import import_source_batch
+    from app.services.pension_product_service import import_product_responses, product_response
+    from tests.test_recovery_pension_products import layer, source
+
+    factory, scoped = pg16
+    schema = scoped.get_execution_options()["schema_translate_map"][None]
+    # Same unpopulated FK stub as the 472 browser fixture; no legacy import.
+    with scoped.begin() as connection:
+        connection.execute(text(f'CREATE TABLE "{schema}".m02_intake_records (intake_id VARCHAR(64) PRIMARY KEY)'))
+        PensionProductSourceLink.__table__.create(connection, checkfirst=True)
+        PensionProductAuditEvent.__table__.create(connection, checkfirst=True)
+
+    accounts = [
+        source(account=f"B07-{i:02}", layers=layer("2", "1")).split(b"<Account>", 1)[1].split(b"</Account>", 1)[0]
+        for i in range(12)
+    ]
+    wrapper = source().split(b"<Account>", 1)[0]
+    files = [
+        (f"b07-{i}.xml", wrapper + b"".join(b"<Account>" + value + b"</Account>" for value in accounts[i:i + 2]) + b"</Root>")
+        for i in range(0, 12, 2)
+    ]
+    with factory.begin() as db:
+        result = import_source_batch(db, 7, files, "synthetic-test")
+        assert result["product_count"] == 12
+        products = [db.get(PensionProduct, item["product_id"]) for item in result["products"]]
+        assert result["products"] == [product_response(db, product) for product in products]
+        assert all(len(item["source_history"]) == 1 for item in result["products"])
+
+        statements = []
+        connection = db.connection()
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(connection, "before_cursor_execute", record)
+        try:
+            assert import_product_responses(db, 7, products) == result["products"]
+        finally:
+            event.remove(connection, "before_cursor_execute", record)
+        assert len(statements) == 2
+        assert all(sql.lstrip().upper().startswith("SELECT") and "raw_content" not in sql for sql in statements)
+
+        events = db.scalars(select(PensionProductAuditEvent).where(
+            PensionProductAuditEvent.product_id.in_([p.product_id for p in products]),
+        )).all()
+        assert len(events) == 12
+        assert all(row.snapshot["source_history"] == [] for row in events)
+        replay = import_source_batch(db, 7, files, "synthetic-test")["products"]
+        assert {p["product_id"]: p for p in replay} == {p["product_id"]: p for p in result["products"]}

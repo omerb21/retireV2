@@ -149,14 +149,22 @@ def main() -> None:
                 expect(page.get_by_text(description, exact=True)).to_be_visible()
                 page.get_by_role("button", name=edit).click()
                 page.get_by_label(description_label).fill(description + " מעודכן")
-                page.get_by_role("button", name=save).click()
+                route = {"3": "capital-assets", "4": "recurring-incomes", "5": "recurring-expenses"}[category]
+                # The editor performs an asynchronous GET preflight before PUT.
+                # Reloading on the click alone can abort an otherwise valid save.
+                with page.expect_response(
+                    lambda response: response.request.method == "PUT"
+                    and re.search(rf"/api/clients/{client_id}/{route}/[0-9]+$", response.url) is not None
+                ) as update:
+                    page.get_by_role("button", name=save).click()
+                assert update.value.ok, f"EDIT_FAILED {route} {update.value.status}"
+                expect(page.get_by_text(description + " מעודכן", exact=True)).to_be_visible()
                 page.reload(wait_until="networkidle")
                 select_category(page, category)
                 expect(page.get_by_text(description + " מעודכן", exact=True)).to_be_visible()
                 archive_current_fact(page)
                 page.reload(wait_until="networkidle")
                 select_category(page, category)
-                route = {"3": "capital-assets", "4": "recurring-incomes", "5": "recurring-expenses"}[category]
                 assert not records(page, client_id, route + "?lifecycle_status=current"), f"ARCHIVE_NOT_PERSISTED {route}"
 
             shot(page, "10-six-supplementary-categories-crud.png")

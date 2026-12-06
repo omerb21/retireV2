@@ -190,6 +190,31 @@ def test_import_idempotency_newer_and_raw_checksum(engine):
         assert db.scalar(select(func.count()).select_from(PensionProductSourceLink)) == 2
 
 
+def test_import_batch_read_matches_canonical_response_and_keeps_audit_history(engine):
+    from app.services.pension_product_service import import_product_responses
+
+    with Session(engine) as db, db.begin():
+        raw = source(account="B")
+        other = import_source_batch(db, 2, [("different-client.xml", raw)], "test")["products"][0]
+        payload = [("b.xml", raw), ("a.xml", source(account="A"))]
+        result = import_source_batch(db, 1, payload, "test")["products"]
+        products = [db.get(PensionProduct, item["product_id"]) for item in result]
+        assert result == [product_response(db, p) for p in products]
+        assert all(len(item["source_history"]) == 1 for item in result)
+        assert not any(entry["filename"] == "different-client.xml" for item in result for entry in item["source_history"])
+
+        audit_events = db.scalars(select(PensionProductAuditEvent).where(
+            PensionProductAuditEvent.product_id.in_([p.product_id for p in products]),
+        )).all()
+        assert len(audit_events) == 2
+        assert all(event.snapshot["source_history"] == [] for event in audit_events)
+
+        replay = import_source_batch(db, 1, payload, "test")["products"]
+        assert {p["product_id"]: p for p in replay} == {p["product_id"]: p for p in result}
+        with pytest.raises(PensionProductError, match="המוצר לא נמצא"):
+            import_product_responses(db, 1, [db.get(PensionProduct, other["product_id"])])
+
+
 def test_reader_queries_canonical_only_and_conversion_closed(engine):
     statements = []
     with Session(engine) as db, db.begin():
@@ -310,3 +335,43 @@ def test_api_import_atomic_rollback(api, engine):
         assert db.scalar(select(func.count()).select_from(PensionProduct)) == 1
         assert db.scalar(select(func.count()).select_from(PensionProductComponent)) == 11
         assert db.scalar(select(func.count()).select_from(PensionProductSourceLink)) == 1
+
+
+def test_b07_new_batch_rolls_back_after_source_link_write(engine):
+    payload = [(f'{key}.xml', source(account=key)) for key in ('A', 'B')]
+    def fail_after_insert(db, context):
+        if any(isinstance(row, PensionProductSourceLink) for row in db.new):
+            raise RuntimeError("synthetic source link interruption")
+
+    with Session(engine) as db:
+        event.listen(db, "after_flush", fail_after_insert)
+        with pytest.raises(RuntimeError, match="synthetic source link interruption"):
+            with db.begin():
+                import_source_batch(db, 1, payload, "synthetic-test")
+    with Session(engine) as db, db.begin():
+        for model in (PensionProduct, PensionProductComponent, PensionProductAuditEvent, PensionProductSourceLink):
+            assert db.scalar(select(func.count()).select_from(model)) == 0
+        assert import_source_batch(db, 1, payload, "synthetic-test")["product_count"] == 2
+
+
+def test_b07_mixed_new_and_updated_accounts_keep_version_and_audit(engine):
+    first = [('a.xml', source(account='A'))]
+    with Session(engine) as db, db.begin():
+        aid = import_source_batch(db, 1, first, 'synthetic-test')['products'][0]['product_id']
+    mixed = [
+        ('a-new.xml', source(account='A', statement='20260902', layers=layer('2', '1', '17.00'))),
+        ('b.xml', source(account='B')),
+    ]
+    with Session(engine) as db, db.begin():
+        result = import_source_batch(db, 1, mixed, 'synthetic-test')['products']
+        by_account = {p['account_reference']: p for p in result}
+        assert by_account['A']['product_id'] == aid
+        assert by_account['A']['version'] == 2 and by_account['B']['version'] == 1
+        assert by_account['A']['components'][COMPONENT_CODES[5]] == '17.00'
+        assert result == [product_response(db, db.get(PensionProduct, p['product_id'])) for p in result]
+        saves = list(db.scalars(select(PensionProductAuditEvent).where(
+            PensionProductAuditEvent.action == 'save',
+        )))
+        assert len(saves) == 1
+        assert saves[0].snapshot['source_history'][0]['filename'] == 'a.xml'
+        assert len(saves[0].snapshot['source_history']) == 1

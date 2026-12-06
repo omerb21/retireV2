@@ -114,7 +114,7 @@ describe("EmploymentHistoryScreen", () => {
     expect(await screen.findByText("Employer Inc")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Employer Name"), { target: { value: "New Employer" } });
-    fireEvent.change(screen.getByLabelText("Work Start Date"), { target: { value: "2021-01-01" } });
+    fireEvent.change(screen.getByLabelText("Work Start Date"), { target: { value: "01/01/2021" } });
     fireEvent.click(screen.getByLabelText("Current Employment"));
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Current role" } });
     fireEvent.click(screen.getByRole("button", { name: "Add Employment Record" }));
@@ -139,7 +139,7 @@ describe("EmploymentHistoryScreen", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "Edit Employment Record" })[0]);
     fireEvent.change(screen.getByLabelText("Employer Name"), { target: { value: "Updated Employer" } });
-    fireEvent.change(screen.getByLabelText("Work Start Date"), { target: { value: "2011-01-01" } });
+    fireEvent.change(screen.getByLabelText("Work Start Date"), { target: { value: "01/01/2011" } });
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Updated role" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Employment Record" }));
 

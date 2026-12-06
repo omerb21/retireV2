@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+import json
+from time import perf_counter
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -55,6 +57,14 @@ from app.schemas.m01_case import (
     M01CaseUpdateRequest,
     M01CompletenessResponse,
 )
+from app.services.pension_product_import_service import extract_client_identity, import_source_batch
+from app.services.clearinghouse_conflict_service import (
+    FIELDS as CLEARINGHOUSE_FIELDS,
+    confirm_source_conflict,
+    list_source_conflicts,
+    store_source_conflicts,
+)
+from app.services.pension_product_service import PensionProductError
 from app.services.m01_case_service import (
     EMPLOYMENT_STATUSES,
     M01CaseError,
@@ -1563,10 +1573,197 @@ def create_client(payload: ClientCreateRequest, db: Session = Depends(get_db)) -
     return _client_to_response(client)
 
 
+@router.post("/intake-import")
+async def create_or_import_client_from_clearinghouse(
+    files: list[UploadFile],
+    db: Session = Depends(get_db),
+) -> dict:
+    """One transaction for identity-safe client creation/reuse and existing import.
+
+    Missing/ambiguous identity fails closed before any database mutation.
+    A client may be reused only on an exact stable identity match.
+    """
+    started = perf_counter()
+    selected = [(file.filename or "source.xml", await file.read(26_214_401)) for file in files]
+    files_read = perf_counter()
+    try:
+        identity = extract_client_identity(selected)
+        identity_checked = perf_counter()
+        client = db.scalar(select(Client).where(
+            Client.id_number == identity["id_number"]
+        ).with_for_update())
+        created = client is None
+        if client is None:
+            client = Client(
+                display_name=identity["full_name"],
+                id_number=identity["id_number"],
+                birth_date=identity["birth_date"],
+                status=None,
+            )
+            db.add(client)
+            db.flush()
+        else:
+            if client.display_name.strip() != identity["full_name"]:
+                raise PensionProductError(
+                    "EXISTING_CLIENT_IDENTITY_CONFLICT",
+                    "הקובץ אינו תואם לפרטי הלקוח שכבר קיימים. לא בוצעה קליטה.",
+                    409,
+                )
+        # Only map facts supported by the existing client/profile columns.
+        # Preserve prior manually verified profile data on repeat imports.
+        if client.birth_date is None and identity["birth_date"] is not None:
+            client.birth_date = identity["birth_date"]
+        contact_parts = [
+            label + ": " + identity[key]
+            for key, label in (("mobile", "נייד"), ("phone", "טלפון"), ("email", "דוא\"ל"))
+            if identity.get(key)
+        ]
+        contact_details = " | ".join(contact_parts)
+        notes_parts = [
+            label + ": " + str(identity[key])
+            for key, label in (("marital_status_code", "מצב משפחתי (קוד מסלקה)"),
+                               ("city", "יישוב"), ("street", "רחוב"),
+                               ("house_number", "מספר בית"), ("zip_code", "מיקוד"))
+            if identity.get(key)
+        ]
+        profile = db.scalar(select(ClientProfile).where(
+            ClientProfile.client_id == client.client_id
+        ).with_for_update())
+        if profile is None:
+            profile = ClientProfile(
+                client_profile_id=uuid4().hex,
+                client_id=client.client_id,
+                birth_date=identity["birth_date"],
+                gender=identity["gender"],
+                contact_method=("clearinghouse" if contact_details and len(contact_details) <= 255 else None),
+                contact_details=(contact_details if contact_details and len(contact_details) <= 255 else None),
+                notes=("מידע מדווח במסלקה, טרם אומת:\\n" + "\\n".join(notes_parts) if notes_parts else None),
+            )
+            db.add(profile)
+        else:
+            # Reported gender disagreement does not change customer identity
+            # and never overwrites an existing planner-confirmed profile.
+            if profile.birth_date is None and identity["birth_date"] is not None:
+                profile.birth_date = identity["birth_date"]
+            if profile.gender is None and identity["gender"] is not None:
+                profile.gender = identity["gender"]
+            # Never replace manually entered contact/notes on repeated uploads.
+        batch = import_source_batch(
+            db, client.client_id, selected, "planner:clearinghouse-intake",
+        )
+        # Same transaction as client and products: no orphan warnings when
+        # product validation fails, and full source provenance survives reload.
+        store_source_conflicts(db, client.client_id, identity)
+        db.flush()
+        result = {
+            "client": _client_to_response(client).model_dump(mode="json"),
+            "created": created,
+            "import": batch,
+        }
+        db.commit()
+        result["timings_ms"] = {
+            "server_file_read_ms": round((files_read - started) * 1000, 2),
+            "identity_ms": round((identity_checked - files_read) * 1000, 2),
+            "parse_ms": batch.get("timings_ms", {}).get("parse_ms"),
+            "map_prepare_ms": batch.get("timings_ms", {}).get("map_prepare_ms"),
+            "database_phase_ms": batch.get("timings_ms", {}).get("database_phase_ms"),
+            "server_total_ms": round((perf_counter() - started) * 1000, 2),
+        }
+        return result
+    except PensionProductError as error:
+        db.rollback()
+        raise HTTPException(
+            error.status_code, detail={"code": error.code, "message": error.message},
+        ) from error
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(
+            409, detail={"code": "DUPLICATE_CLIENT_IDENTIFIER",
+                         "message": "קיים תיק בעל מספר זהות זה. יש לבדוק את שיוך המקור."},
+        ) from error
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(
+            422, detail={"code": "INVALID_CLIENT_INTAKE_SOURCE",
+                         "message": "פרטי הקובץ אינם תקינים."},
+        ) from error
+    except Exception:
+        db.rollback()
+        raise
+
+
 @router.get("/{client_id}", response_model=ClientResponse)
 def get_client(client_id: int, db: Session = Depends(get_db)) -> ClientResponse:
     client = _require_client(db, client_id)
     return _client_to_response(client)
+
+
+class ClearinghouseConflictResolution(BaseModel):
+    value: str
+
+
+@router.get("/{client_id}/clearinghouse-conflicts")
+def get_clearinghouse_conflicts(client_id: int, db: Session = Depends(get_db)) -> dict:
+    _require_client(db, client_id)
+    return {"conflicts": list_source_conflicts(db, client_id)}
+
+
+@router.post("/{client_id}/clearinghouse-conflicts/{field_id}/verify")
+def verify_clearinghouse_conflict(
+    client_id: int,
+    field_id: str,
+    payload: ClearinghouseConflictResolution,
+    db: Session = Depends(get_db),
+) -> dict:
+    client = _require_client(db, client_id)
+    if field_id not in CLEARINGHOUSE_FIELDS:
+        raise HTTPException(404, detail={"code": "UNKNOWN_CLEARINGHOUSE_FIELD"})
+    entry = next((item for item in list_source_conflicts(db, client_id)
+                  if item["field_id"] == field_id), None)
+    if entry is None:
+        raise HTTPException(404, detail={"code": "CLEARINGHOUSE_CONFLICT_NOT_FOUND"})
+    value = payload.value.strip()
+    if not value:
+        raise HTTPException(422, detail={"code": "VERIFIED_VALUE_REQUIRED"})
+    profile = db.scalar(select(ClientProfile).where(
+        ClientProfile.client_id == client_id).with_for_update())
+    if profile is None:
+        profile = ClientProfile(client_profile_id=uuid4().hex, client_id=client_id)
+        db.add(profile)
+    if field_id == "birth_date":
+        try:
+            verified_date = date.fromisoformat(value)
+        except ValueError as error:
+            raise HTTPException(422, detail={"code": "INVALID_BIRTH_DATE"}) from error
+        if verified_date > date.today():
+            raise HTTPException(422, detail={"code": "INVALID_BIRTH_DATE"})
+        try:
+            validate_birth_date_and_planned_retirement(
+                birth_date=verified_date,
+                planned_retirement_date=client.planned_retirement_date,
+            )
+        except M01CaseError as error:
+            raise _m01_error_to_http(error) from error
+        client.birth_date = verified_date
+        profile.birth_date = verified_date
+    elif field_id == "gender":
+        if value not in {"male", "female"}:
+            raise HTTPException(422, detail={"code": "INVALID_GENDER"})
+        profile.gender = value
+    # Non-model fields retain their explicitly verified value in the existing
+    # conflict record rather than falsely populating an unrelated model field.
+    row = confirm_source_conflict(db, client_id, field_id)
+    if row is None:
+        raise HTTPException(404, detail={"code": "CLEARINGHOUSE_CONFLICT_NOT_FOUND"})
+    row.neutral_reason = json.dumps({"verified_value": value, "verified_by": "planner"},
+                                    ensure_ascii=False)
+    db.commit()
+    return {"conflicts": list_source_conflicts(db, client_id)}
+
+
+def _open_clearinghouse_field(db: Session, client_id: int, field_id: str) -> bool:
+    return any(row["field_id"] == field_id and row["status"] == "open"
+               for row in list_source_conflicts(db, client_id))
 
 
 @router.put("/{client_id}/case", response_model=M01CaseResponse)
@@ -1576,6 +1773,15 @@ def put_client_case(
     db: Session = Depends(get_db),
 ) -> M01CaseResponse:
     client = _require_client(db, client_id)
+    # Field edits are not equivalent to explicit professional confirmation.
+    # Keep unverified values unavailable to downstream calculations.
+    for field, proposed in (("birth_date", payload.birth_date),
+                            ("gender", payload.gender)):
+        if proposed is not None and _open_clearinghouse_field(db, client_id, field):
+            raise HTTPException(409, detail={
+                "code": "CLEARINGHOUSE_FIELD_REQUIRES_VERIFICATION",
+                "message": "יש לאמת את נתון המסלקה באמצעות בקרת הסתירות בתיק",
+            })
     try:
         snapshot = update_minimum_facts(db, client=client, payload=payload)
         db.commit()
@@ -1604,6 +1810,14 @@ def put_client_profile(
     db: Session = Depends(get_db),
 ) -> dict:
     client = _require_client(db, client_id)
+    if (payload.birth_date is not None
+            and _open_clearinghouse_field(db, client_id, "birth_date")) or (
+            payload.gender is not None
+            and _open_clearinghouse_field(db, client_id, "gender")):
+        raise HTTPException(409, detail={
+            "code": "CLEARINGHOUSE_FIELD_REQUIRES_VERIFICATION",
+            "message": "יש לאמת את נתון המסלקה באמצעות בקרת הסתירות בתיק",
+        })
     try:
 
         target_birth_date = (
@@ -2025,6 +2239,55 @@ def update_recurring_expense(
     _commit_fact_cas(db)
     db.refresh(row)
     return _recurring_expense_to_response(row)
+
+
+
+@router.delete("/{client_id}/capital-assets/{capital_asset_id}")
+def archive_capital_asset(
+    client_id: int, capital_asset_id: int,
+    expected_version: int = Query(ge=1), db: Session = Depends(get_db),
+) -> dict:
+    _require_client(db, client_id)
+    row = _require_capital_asset(db, client_id, capital_asset_id)
+    _assert_fact_version(row, expected_version)
+    if row.origin_kind == "canonical_component_conversion":
+        raise HTTPException(409, detail={"code": "CONVERSION_DESTINATION_READ_ONLY",
+                                          "message": "יש לבטל את ההמרה ממקור ההחלטה"})
+    if row.lifecycle_status != "current":
+        raise HTTPException(409, detail={"code": "FACT_ALREADY_ARCHIVED"})
+    row.lifecycle_status = "superseded"
+    _commit_fact_cas(db)
+    return {"archived": True, "id": capital_asset_id}
+
+
+@router.delete("/{client_id}/recurring-incomes/{recurring_income_id}")
+def archive_recurring_income(
+    client_id: int, recurring_income_id: int,
+    expected_version: int = Query(ge=1), db: Session = Depends(get_db),
+) -> dict:
+    _require_client(db, client_id)
+    row = _require_recurring_income(db, client_id, recurring_income_id)
+    _assert_fact_version(row, expected_version)
+    if row.lifecycle_status != "current":
+        raise HTTPException(409, detail={"code": "FACT_ALREADY_ARCHIVED"})
+    row.lifecycle_status = "superseded"
+    _commit_fact_cas(db)
+    return {"archived": True, "id": recurring_income_id}
+
+
+@router.delete("/{client_id}/recurring-expenses/{recurring_expense_id}")
+def archive_recurring_expense(
+    client_id: int, recurring_expense_id: int,
+    expected_version: int = Query(ge=1), db: Session = Depends(get_db),
+) -> dict:
+    _require_client(db, client_id)
+    row = _require_recurring_expense(db, client_id, recurring_expense_id)
+    _assert_fact_version(row, expected_version)
+    if row.lifecycle_status != "current":
+        raise HTTPException(409, detail={"code": "FACT_ALREADY_ARCHIVED"})
+    row.lifecycle_status = "superseded"
+    _commit_fact_cas(db)
+    return {"archived": True, "id": recurring_expense_id}
 
 
 @router.post(

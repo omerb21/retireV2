@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
+import { HebrewDateInput } from "../components/HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
 
 import {
   ApiTransportError,
@@ -289,9 +291,9 @@ export function GrantsScreen() {
                 {grant.employer_name ? <p>שם המעסיק: {grant.employer_name}</p> : null}
                 <p>מספר תיק ניכויים: {grant.employer_withholding_file_number}</p>
                 <p>סכום מענק פטור: {grant.exempt_grant_amount}</p>
-                <p>תאריך קבלת המענק: {grant.grant_receipt_date}</p>
-                <p>תחילת העסקה: {grant.employment_start_date}</p>
-                <p>סיום העסקה: {grant.employment_end_date}</p>
+                <p>תאריך קבלת המענק: {formatIsoDate(grant.grant_receipt_date)}</p>
+                <p>תחילת העסקה: {formatIsoDate(grant.employment_start_date)}</p>
+                <p>סיום העסקה: {formatIsoDate(grant.employment_end_date)}</p>
                 <p>
                   <button type="button" onClick={() => startEditing(grant)} disabled={isSubmitting}>
                     עריכת מענק
@@ -342,10 +344,9 @@ export function GrantsScreen() {
         <p>
           <label>
             תאריך קבלת המענק
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.grantReceiptDate}
-              onChange={(event) => setFormState((current) => ({ ...current, grantReceiptDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, grantReceiptDate: value }))}
               required
             />
           </label>
@@ -353,10 +354,9 @@ export function GrantsScreen() {
         <p>
           <label>
             תאריך תחילת העסקה
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.employmentStartDate}
-              onChange={(event) => setFormState((current) => ({ ...current, employmentStartDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, employmentStartDate: value }))}
               required
             />
           </label>
@@ -364,10 +364,9 @@ export function GrantsScreen() {
         <p>
           <label>
             תאריך סיום העסקה
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.employmentEndDate}
-              onChange={(event) => setFormState((current) => ({ ...current, employmentEndDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, employmentEndDate: value }))}
               required
             />
           </label>

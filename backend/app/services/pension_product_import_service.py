@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from time import perf_counter
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.models.pension_product import COMPONENT_CODES, PensionProduct, PensionProductComponent, PensionProductSourceLink
 from app.schemas.pension_product import ProductMetadata, ProductUpdate, exact_money
-from app.services.pension_product_service import PensionProductError, _update_locked, audit, component_balances, lock_client, product_response
+from app.services.pension_product_service import PensionProductError, _record_product_audit, _update_locked, audit, component_balances, import_product_responses, lock_client
 
 
 ROLE_CODES = {"2": "עובד", "8": "עובד", "3": "מעביד", "9": "מעביד"}
@@ -114,6 +115,73 @@ def _reported_total(yitrot, tags, paths, diagnostics, name):
     _source_fact(diagnostics, None if result is None else str(result), None,
                  "current_reported_total", field=name)
     return result
+
+
+def _reported_product_totals(yitrot, diagnostics):
+    """Keep savings and redemption values as separate financial source facts.
+
+    The canonical reported_product_total prefers reported accumulated savings,
+    falling back to redemption only when no savings balance was reported.
+    Different field types must never be added or treated as duplicate aliases.
+    Repeated contradictory values of the SAME tag in one row remain invalid.
+    """
+    savings = []
+    redemptions = []
+    for current in yitrot:
+        for row_number, row in enumerate(current.findall("./PerutYitrot"), start=1):
+            accumulated = _direct_money(
+                row, ["TOTAL-CHISACHON-MTZBR"], diagnostics, "reported_product_total"
+            )
+            redemption = _direct_money(
+                row, ["TOTAL-ERKEI-PIDION"], diagnostics, "reported_redemption_total"
+            )
+            if accumulated is not None:
+                savings.append(accumulated)
+            if redemption is not None:
+                redemptions.append(redemption)
+            # Preserve both per-row source facts even when equal. Never sum
+            # these two measures together to form the account total.
+            _source_fact(
+                diagnostics, None if accumulated is None else str(accumulated),
+                None, "PerutYitrot/TOTAL-CHISACHON-MTZBR",
+                field="reported_accumulated_savings", applied=False,
+            )
+            _source_fact(
+                diagnostics, None if redemption is None else str(redemption),
+                None, "PerutYitrot/TOTAL-ERKEI-PIDION",
+                field="reported_redemption_total", applied=False,
+            )
+            if (accumulated is not None and redemption is not None
+                    and accumulated != redemption):
+                diagnostics.append({
+                    "code": "reported_total_row_difference",
+                    "row": row_number,
+                    "accumulated_savings": format(accumulated, ".2f"),
+                    "redemption_value": format(redemption, ".2f"),
+                })
+
+    accumulated_total = sum(savings, Decimal("0.00")) if savings else None
+    redemption_total = sum(redemptions, Decimal("0.00")) if redemptions else None
+    selected = accumulated_total if accumulated_total is not None else redemption_total
+    diagnostics.append({
+        "code": "reported_total_sources",
+        "accumulated_savings": None if accumulated_total is None else format(accumulated_total, ".2f"),
+        "redemption_value": None if redemption_total is None else format(redemption_total, ".2f"),
+        "selected_basis": "accumulated_savings" if accumulated_total is not None
+                          else "redemption_value" if redemption_total is not None else None,
+    })
+    if (accumulated_total is not None and redemption_total is not None
+            and accumulated_total != redemption_total):
+        diagnostics.append({
+            "code": "reported_total_mismatch",
+            "accumulated_savings": format(accumulated_total, ".2f"),
+            "redemption_value": format(redemption_total, ".2f"),
+        })
+    _source_fact(
+        diagnostics, None if selected is None else str(selected), None,
+        "current_reported_total", field="reported_product_total",
+    )
+    return selected
 
 
 def _product_type(node, parents, diagnostics):
@@ -255,7 +323,7 @@ def _parse_source(raw: bytes) -> list[dict]:
             start_date=_date(field(["TAARICH-TCHILAT-HAFRASHA", "TAARICH-TCHILA", "TAARICH-HITZTARFUT-RISHON", "TAARICH-HITZTARFUT"], "start_date")),
             statement_date=_date(field(["TAARICH-NECHONUT-YITROT", "TAARICH-YITROT", "TAARICH-NECHONUT"], "statement_date")),
             historical_employers=_historical_employers(node, parents),
-            reported_product_total=_reported_total(yitrot, ["TOTAL-CHISACHON-MTZBR", "TOTAL-ERKEI-PIDION"], ["./PerutYitrot"], diagnostics, "reported_product_total"),
+            reported_product_total=_reported_product_totals(yitrot, diagnostics),
             reported_rewards_total=_reported_total(yitrot, ["YITRAT-KASPEY-TAGMULIM"], ["./NesilutTag"], diagnostics, "reported_rewards_total"),
             reported_severance_total=_reported_total(yitrot, ["YITRAT-PITZUIM"], [".", "./NesilutTag"], diagnostics, "reported_severance_total"),
         )
@@ -269,7 +337,165 @@ def _parse_source(raw: bytes) -> list[dict]:
     return results
 
 
-def _prepare_batch(files: list[tuple[str, bytes]]) -> tuple[str, list[dict], list[dict]]:
+def _personal_comparison_value(field: str, value: str) -> str:
+    """Normalize for comparison only. Source evidence remains untouched."""
+    if field in {"mobile", "phone"}:
+        # Hyphens, spaces and parentheses are formatting, never identity.
+        return "".join(char for char in value if char.isascii() and char.isdigit())
+    if field == "email":
+        return value.casefold()
+    if field in {"marital_status_code", "zip_code", "house_number"}:
+        return str(int(value)) if value.isascii() and value.isdigit() else value
+    return value
+
+
+def extract_client_identity(files: list[tuple[str, bytes]]) -> dict:
+    """Read the explicitly scoped clearinghouse customer, not an account holder guess.
+
+    Customer blocks may be in the statement header or in the direct
+    Mutzar/NetuneiMutzar metadata of the statement. Repeated identical
+    customer blocks represent one identity; conflicting blocks fail closed.
+    """
+    if not files:
+        raise PensionProductError("EMPTY_SOURCE_BATCH", "לא נבחרו קובצי מקור", 422)
+    identities = []
+    for filename, raw in files:
+        if not raw or len(raw) > 26_214_400:
+            raise PensionProductError("INVALID_SOURCE_SIZE", "גודל קובץ המקור אינו תקין", 422)
+        if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+            raise PensionProductError("UNSAFE_IDENTITY_XML", "הקובץ מכיל הגדרות XML שאינן נתמכות", 422)
+        try:
+            root = ET.fromstring(raw.decode("utf-8-sig"))
+        except (UnicodeError, ET.ParseError) as error:
+            raise PensionProductError("INVALID_IDENTITY_XML", "מבנה XML אינו תקין", 422) from error
+        for node in root.iter():
+            node.tag = node.tag.rsplit("}", 1)[-1]
+        parents = {child: parent for parent in root.iter() for child in parent}
+
+        def customer_scope(node):
+            direct = parents.get(node)
+            # The real clearinghouse metadata is directly beneath
+            # Mimshak/.../Mutzar/NetuneiMutzar/YeshutLakoach.
+            if (direct is not None and direct.tag == "NetuneiMutzar"
+                    and parents.get(direct) is not None
+                    and parents[direct].tag == "Mutzar"):
+                return True
+            # Also retain the validated header-level customer form, never
+            # any account, employer, beneficiary or insured-party descendant.
+            current = node
+            while current in parents:
+                current = parents[current]
+                if current.tag in ACCOUNT_TAGS or current.tag in {
+                    "Mutzar", "YeshutMaasik", "Mutav", "Mavotach",
+                    "YeshutMutav", "YeshutMevutach",
+                }:
+                    return False
+            return True
+
+        people = [node for node in root.iter()
+                  if node.tag in {"YeshutLakoach", "YeshutLakoachMeidaBsisi"}
+                  and customer_scope(node)]
+        if not people:
+            raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
+                                      "לא נמצאה ישות לקוח יחידה ומזוהה בקובץ. יש לפתוח תיק ידנית.", 422)
+
+        def person_identity(person):
+            def one(*tags):
+                # Preserve exact text (especially leading zeroes in ID).
+                values = {n.text.strip() for n in person
+                          if n.tag in tags and n.text and n.text.strip()}
+                if len(values) > 1:
+                    raise PensionProductError("AMBIGUOUS_CLIENT_IDENTITY",
+                                              "נתוני הזהות בקובץ אינם חד-משמעיים", 422)
+                return next(iter(values), None)
+            id_number = one("MISPAR-ZIHUY-LAKOACH", "MISPAR-MEZAHE-LAKOACH",
+                            "MISPAR-ZEHUT", "MISPAR-ZIHUY")
+            first = one("SHEM-PRATI", "SHEM-PRATI-LAKOACH")
+            last = one("SHEM-MISHPACHA", "SHEM-MISHPACHA-LAKOACH")
+            dob = one("TAARICH-LEIDA", "TAARICH-LEYDA", "TAARICH-LEIDA-LAKOACH")
+            if (not id_number or not id_number.isascii() or not id_number.isdigit()
+                    or not (8 <= len(id_number) <= 16) or not first or not last):
+                raise PensionProductError("CLIENT_IDENTITY_INCOMPLETE",
+                                          "לא קיימים פרטי זיהוי מלאים ואמינים לפתיחת תיק מהקובץ", 422)
+            # Production clearinghouse exports may left-pad the same 9-digit
+            # Israeli ID to 16 characters. Keep the meaningful nine digits,
+            # INCLUDING their own leading zeros. Never strip all zeros.
+            if len(id_number) > 9:
+                if any(char != "0" for char in id_number[:-9]):
+                    raise PensionProductError("CLIENT_IDENTITY_INCOMPLETE",
+                                              "מספר הזיהוי אינו בפורמט נתמך", 422)
+                id_number = id_number[-9:]
+            else:
+                id_number = id_number.zfill(9)
+            birth_date = _date(dob) if dob else None
+            if birth_date is not None and birth_date > date.today():
+                raise PensionProductError("CLIENT_BIRTH_DATE_INVALID", "תאריך לידה מאוחר מהיום", 422)
+            gender_code = one("MIN")
+            gender = {"1": "male", "2": "female"}.get(gender_code)
+            return {
+                "id_number": id_number, "full_name": first + " " + last,
+                "birth_date": birth_date,
+                "gender": gender,
+                "mobile": one("MISPAR-CELLULARI"),
+                "phone": one("MISPAR-TELEPHONE-KAVI"),
+                "email": one("E-MAIL"),
+                "marital_status_code": one("MATZAV-MISHPACHTI"),
+                "city": one("SHEM-YISHUV"),
+                "street": one("SHEM-RECHOV"),
+                "house_number": one("MISPAR-BAIT"),
+                "zip_code": one("MIKUD"),
+            }
+
+        file_identities = [person_identity(node) for node in people]
+        if any((item["id_number"], item["full_name"]) !=
+               (file_identities[0]["id_number"], file_identities[0]["full_name"])
+               for item in file_identities[1:]):
+            raise PensionProductError("CLIENT_IDENTITY_NOT_UNIQUE",
+                                      "ישויות הלקוח בקובץ אינן תואמות", 422)
+        identities.extend((filename, entry) for entry in file_identities)
+
+    # Identity is established ONLY by a normalized national ID and the
+    # explicitly scoped customer name. Date of birth, gender and contacts
+    # are source assertions which may disagree without changing the person.
+    customer = identities[0][1]
+    for _, entry in identities[1:]:
+        if entry["id_number"] != customer["id_number"] or entry["full_name"] != customer["full_name"]:
+            raise PensionProductError("CROSS_FILE_CLIENT_IDENTITY_CONFLICT",
+                                      "הקבצים כוללים זהויות לקוח שונות. לא בוצעה קליטה.", 409)
+
+    fields = tuple(key for key in customer if key not in {"id_number", "full_name"})
+    evidence = {}
+    conflicts = {}
+    canonical = {"id_number": customer["id_number"], "full_name": customer["full_name"]}
+    for key in fields:
+        by_value: dict[str, set[str]] = {}
+        for filename, entry in identities:
+            value = entry[key]
+            if value is None:
+                continue
+            encoded = value.isoformat() if isinstance(value, date) else str(value)
+            by_value.setdefault(encoded, set()).add(filename)
+        evidence[key] = [
+            {"value": value, "files": sorted(filenames)}
+            for value, filenames in sorted(by_value.items())
+        ]
+        normalized = {_personal_comparison_value(key, value) for value in by_value}
+        # Compare normalized values, but retain all original representations
+        # and the earliest source value for non-conflicting fields.
+        if len(normalized) > 1:
+            conflicts[key] = evidence[key]
+            canonical[key] = None
+        elif len(normalized) == 1:
+            canonical[key] = next(entry[key] for _, entry in identities
+                                  if entry[key] is not None)
+        else:
+            canonical[key] = None
+    canonical["source_evidence"] = evidence
+    canonical["source_conflicts"] = conflicts
+    return canonical
+
+
+def _prepare_batch(files: list[tuple[str, bytes]], timings: dict | None = None) -> tuple[str, list[dict], list[dict]]:
     if not files:
         raise PensionProductError("EMPTY_SOURCE_BATCH", "יש לבחור לפחות קובץ אחד", 422)
     selected = []
@@ -285,10 +511,14 @@ def _prepare_batch(files: list[tuple[str, bytes]]) -> tuple[str, list[dict], lis
     batch_identity = hashlib.sha256(("pension-source-batch-v1" + "".join(sorted(checksums))).encode()).hexdigest()
     grouped: dict[str, dict] = {}
     diagnostics = []
+    parse_elapsed = 0.0
+    batch_started = perf_counter()
     for source in sorted(selected, key=lambda item: item["checksum"]):
         filename = source["filename"]
+        parse_started = perf_counter()
         try:
             accounts = _parse_source(source["raw"])
+            parse_elapsed += perf_counter() - parse_started
         except PensionProductError as error:
             raise PensionProductError(error.code, f"{error.message}: {filename}", error.status_code) from error
         except ValueError as error:
@@ -324,12 +554,46 @@ def _prepare_batch(files: list[tuple[str, bytes]]) -> tuple[str, list[dict], lis
             names = ", ".join(sorted(item["filename"] for item in merged["sources"]))
             raise PensionProductError("INVALID_SOURCE_FACT", f"פרטי המקור אינם תקינים: {names}", 422) from error
         merged["components"] = {code: merged["components"].get(code, Decimal("0.00")) for code in COMPONENT_CODES}
+    if timings is not None:
+        timings["parse_ms"] = round(parse_elapsed * 1000, 2)
+        timings["map_prepare_ms"] = round((perf_counter() - batch_started - parse_elapsed) * 1000, 2)
     return batch_identity, [grouped[key] for key in sorted(grouped)], diagnostics
+
+
+def _new_import_product(client_id, account, actor):
+    return PensionProduct(
+        product_id=uuid4().hex, client_id=client_id, source_kind="imported",
+        source_identity=account["identity"], version=1, created_by=actor, updated_by=actor,
+        **account["metadata"].model_dump(),
+    )
+
+
+def _import_components(product, account):
+    return [
+        PensionProductComponent(
+            component_id=uuid4().hex, product_id=product.product_id, component_code=code, balance=value,
+        )
+        for code, value in account["components"].items()
+    ]
+
+
+def _import_source_links(client_id, product, account, batch_identity):
+    return [
+        PensionProductSourceLink(
+            source_link_id=uuid4().hex, client_id=client_id, product_id=product.product_id,
+            source_identity=account["identity"], checksum=source["checksum"], batch_identity=batch_identity,
+            filename=source["filename"][:255], raw_content=source["raw"],
+            statement_date=source["statement_date"], diagnostics=source["diagnostics"],
+        )
+        for source in account["sources"]
+    ]
 
 
 def import_source_batch(db: Session, client_id: int, files: list[tuple[str, bytes]], actor: str) -> dict:
     """The sole professional import engine; caller owns the single transaction."""
-    batch_identity, accounts, diagnostics = _prepare_batch(files)
+    timings: dict[str, float] = {}
+    batch_identity, accounts, diagnostics = _prepare_batch(files, timings)
+    persistence_started = perf_counter()
     checksums = {item["checksum"] for account in accounts for item in account["sources"]}
     lock_client(db, client_id)
     previous = list(db.scalars(select(PensionProductSourceLink).where(
@@ -338,7 +602,9 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
     )))
     def response(products):
         return {"batch_identity": batch_identity, "file_count": len(files), "product_count": len(products),
-                "products": [product_response(db, product) for product in products], "diagnostics": diagnostics}
+                "products": import_product_responses(db, client_id, products), "diagnostics": diagnostics,
+                "timings_ms": {**timings, "database_phase_ms": round(
+                    (perf_counter() - persistence_started) * 1000, 2)}}
     if previous:
         if {row.checksum for row in previous} != checksums or any(row.batch_identity != batch_identity for row in previous):
             names = ", ".join(sorted(filename for filename, _ in files))
@@ -352,10 +618,35 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
 
     # All existing-product checks and request validation precede any product,
     # component, source-link or audit mutation.
+    identities = [account["identity"] for account in accounts]
+    existing = {}
+    for start in range(0, len(identities), 500):
+        rows = db.scalars(select(PensionProduct).where(
+            PensionProduct.client_id == client_id,
+            PensionProduct.source_identity.in_(identities[start:start + 500]),
+        ).order_by(PensionProduct.source_identity).with_for_update().execution_options(populate_existing=True))
+        existing.update({product.source_identity: product for product in rows})
+
+    if not existing and len(accounts) > 1:
+        # Fresh accounts do not depend on each other. Keep the audit snapshot
+        # after canonical balances are stored, but before linking this upload.
+        products = [_new_import_product(client_id, account, actor) for account in accounts]
+        db.add_all(products)
+        db.flush()
+        for account, product in zip(accounts, products, strict=True):
+            db.add_all(_import_components(product, account))
+        db.flush()
+        snapshots = import_product_responses(db, client_id, products)
+        for account, product, snapshot in zip(accounts, products, snapshots, strict=True):
+            _record_product_audit(db, product, "import", actor, snapshot)
+            db.add_all(_import_source_links(client_id, product, account, batch_identity))
+        db.flush()
+        return response(products)
+
     plan = []
     for account in accounts:
         metadata = account["metadata"]
-        product = db.scalar(select(PensionProduct).where(PensionProduct.client_id == client_id, PensionProduct.source_identity == account["identity"]).with_for_update().execution_options(populate_existing=True))
+        product = existing.get(account["identity"])
         request = None
         if product:
             if metadata.statement_date is None or product.statement_date is None or metadata.statement_date <= product.statement_date:
@@ -366,20 +657,16 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
         plan.append((account, product, request))
     products = []
     for account, product, request in plan:
-        metadata = account["metadata"]
         if product:
             product = _update_locked(db, client_id, product.product_id, request, actor)
         else:
-            product = PensionProduct(product_id=uuid4().hex, client_id=client_id, source_kind="imported", source_identity=account["identity"], version=1, created_by=actor, updated_by=actor, **metadata.model_dump())
+            product = _new_import_product(client_id, account, actor)
             db.add(product)
             db.flush()
-            db.add_all([PensionProductComponent(component_id=uuid4().hex, product_id=product.product_id, component_code=code, balance=value) for code, value in account["components"].items()])
+            db.add_all(_import_components(product, account))
             db.flush()
             audit(db, product, "import", actor)
-        for source in account["sources"]:
-            db.add(PensionProductSourceLink(source_link_id=uuid4().hex, client_id=client_id, product_id=product.product_id,
-                source_identity=account["identity"], checksum=source["checksum"], batch_identity=batch_identity,
-                filename=source["filename"][:255], raw_content=source["raw"], statement_date=source["statement_date"], diagnostics=source["diagnostics"]))
+        db.add_all(_import_source_links(client_id, product, account, batch_identity))
         db.flush()
         products.append(product)
     return response(products)

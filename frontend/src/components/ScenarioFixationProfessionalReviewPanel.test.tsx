@@ -412,8 +412,8 @@ it("saves full applicable IDF values from the structured editor", async () => {
   fireEvent.change(screen.getByLabelText(/סכום הפחתה/), { target: { value: "120" } });
   fireEvent.change(screen.getByLabelText(/שיעור היוון מקורי/), { target: { value: "25" } });
   fireEvent.change(screen.getByLabelText(/שיעור היוון נוכחי/), { target: { value: "20" } });
-  fireEvent.change(screen.getByLabelText(/מועד היוון/), { target: { value: "2024-01-01" } });
-  fireEvent.change(screen.getByLabelText(/מועד בסיס גיל/), { target: { value: "2026-10-01" } });
+  fireEvent.change(screen.getByLabelText(/מועד היוון/), { target: { value: "01/01/2024" } });
+  fireEvent.change(screen.getByLabelText(/מועד בסיס גיל/), { target: { value: "01/10/2026" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור הכרעות מקצועיות" }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
   expect(mocks.save.mock.calls[0][2].admission_controls.idf).toMatchObject({

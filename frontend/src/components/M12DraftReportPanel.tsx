@@ -17,7 +17,7 @@ const amount = (value: string | null | undefined) => {
 const date = (value: string | null | undefined) => {
   if (!value) return missing;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return match ? `${match[3]}.${match[2]}.${match[1]}` : value;
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : value;
 };
 const action = (value: string) => value === "pension" ? "קצבה" : value === "capital_asset" ? "הון" : heLabel(value);
 
@@ -52,7 +52,16 @@ export function M12DraftReportPanel({ clientId }: Props) {
     }
   }
   const current = loadedFor === clientId ? draft : null;
-  return <section aria-label="M12 טיוטת תכנון פרישה" className="m12-draft-control">
+  const financial = current?.unified_financial_results;
+  const pensionDomain = financial?.domains?.pension_gross;
+  const pensionResult = pensionDomain?.result && typeof pensionDomain.result === "object"
+    ? pensionDomain.result as Record<string, unknown> : null;
+  const pensionGross = pensionDomain?.state === "NONBINDING_GROSS"
+    && typeof pensionResult?.monthly_pension_gross_total_ils === "string"
+    && /^[0-9]+(?:[.][0-9]+)?$/.test(pensionResult.monthly_pension_gross_total_ils)
+    ? pensionResult.monthly_pension_gross_total_ils : null;
+  const receipts = financial?.hypothetical_withdrawal_simulation?.dated_planning_receipts ?? [];
+  return <section aria-label="טיוטת תוכנית פרישה" className="m12-draft-control">
     <button type="button" onClick={() => void open()} disabled={loading}>
       {loading ? "טוען טיוטה..." : "הפק טיוטת תכנון פרישה"}
     </button>
@@ -117,8 +126,16 @@ export function M12DraftReportPanel({ clientId }: Props) {
           <table><thead><tr><th>מוצר</th><th>גוף מנהל</th><th>סוג</th><th>יתרה מדווחת</th><th>תאריך</th><th>סטטוס</th></tr></thead>
             <tbody>{current.pension_products.length ? current.pension_products.map((p, i) =>
               <tr key={i}><td>{p.name}</td><td>{cell(p.provider)}</td><td>{heLabel(p.type)}</td>
-                <td>{amount(p.reported_total)}</td><td>{date(p.statement_date)}</td><td>{heLabel(p.verification)}</td></tr>) :
+                <td>{p.reported_total == null ? ((p.components?.length ?? 0) > 0 ? "לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה." : "לא נמסרה יתרה כוללת.") : amount(p.reported_total)}</td><td>{date(p.statement_date)}</td><td>{heLabel(p.verification)}</td></tr>) :
               <tr><td colSpan={6}>{missing}</td></tr>}</tbody></table>
+          {current.pension_products.some(p => (p.components?.length ?? 0) > 0) &&
+            <><h3>יתרות רכיבים מדווחות, ללא סיכום כפול</h3>
+              <table><thead><tr><th>מוצר</th><th>רכיב</th><th>יתרה מדווחת</th></tr></thead>
+                <tbody>{current.pension_products.flatMap((p,i) => (p.components ?? []).map((c,j) =>
+                  <tr key={`${i}:${j}`}><td>{p.name}</td>
+                    <td>{portfolioComponentLabel(c.component)}</td><td>{amount(c.balance)}</td></tr>))}</tbody>
+              </table>
+            </>}
         </section>
         <section><h2>נכסי הון</h2>
           <table><thead><tr><th>נכס</th><th>סוג</th><th>שווי מדווח</th><th>תאריך</th><th>אימות</th></tr></thead>
@@ -146,26 +163,70 @@ export function M12DraftReportPanel({ clientId }: Props) {
         <section><h2>חלופות והחלטות תכנון</h2>
           {current.scenarios.length ? current.scenarios.map((s,i)=><section key={i}>
             <h3>{s.name}{s.preferred ? " (מועדפת)" : ""} - גרסה {s.version}</h3>
-            {s.status !== "draft" && <p className="m12-warning">סטטוס חלופה: {heLabel(s.status)}</p>}
-            <table><thead><tr><th>רכיב</th><th>פעולה</th><th>סכום הצהרה</th><th>מועד</th><th>מצב אימות</th></tr></thead>
+            {s.retirement_date && <p>מועד פרישה בחלופה: {date(s.retirement_date)}</p>}
+             {s.status !== "draft" && <p className="m12-warning">סטטוס חלופה: {heLabel(s.status)}</p>}
+            <table><thead><tr><th>מוצר / מקור</th><th>רכיב</th><th>פעולה</th><th>סכום הצהרה</th><th>מועד</th><th>מצב אימות</th></tr></thead>
               <tbody>{s.decisions.length ? s.decisions.map((d,j)=><tr key={j}>
-                <td>{portfolioComponentLabel(d.component)}</td><td>{action(d.action)}</td><td>{amount(d.declared_amount)}</td>
-                <td>{date(d.effective_date)}</td><td>{heLabel(d.validation_state)} - לא תוצאת חישוב</td>
-              </tr>) : <tr><td colSpan={5}>לא תועדו החלטות בחלופה.</td></tr>}</tbody></table>
+                <td>{d.source_product_name ?? d.source_product_id ?? missing}</td><td>{portfolioComponentLabel(d.component)}</td><td>{action(d.action)}</td><td>{amount(d.declared_amount)}</td>
+                <td>{date(d.effective_date)}</td><td>{heLabel(d.validation_state)} - לא תוצאת חישוב{d.validation_state === "needs_revalidation" ? " - החלטה טעונה בדיקה מחדש" : ""}</td>
+              </tr>) : <tr><td colSpan={6}>לא תועדו החלטות בחלופה.</td></tr>}</tbody></table>
+            {s.decisions.some(d => d.action === "capitalization_planned") &&
+              <p>היוון מתוכנן הוא החלטת תכנון בלבד. לא חושב תקבול מהיוון.</p>}
+            {!!s.severance_planning_decisions?.length && <>
+              <h4>החלטות פיצויים והמשכיות - ללא חישוב תקבול</h4>
+              <table><thead><tr><th>סוג מקור</th><th>מזהה מקור</th><th>החלטה</th>
+                <th>סכום מתוכנן</th><th>מועד</th><th>מצב</th></tr></thead>
+                <tbody>{s.severance_planning_decisions.map((c,j) => <tr key={j}>
+                  <td>{heLabel(c.source_kind)}</td><td>{c.source_id}</td>
+                  <td>{heLabel(c.choice)}</td><td>{amount(c.planned_amount_ils)}</td>
+                  <td>{date(c.planned_date)}</td>
+                  <td>{heLabel(c.state)}{c.state !== "DRAFT_ONLY" ? " - דרוש אימות" : ""}</td>
+                </tr>)}</tbody></table>
+            </>}
+            {!!s.scenario_specific_assumptions?.length && <>
+              <h4>הנחות ייחודיות לחלופה</h4>
+              <ul>{s.scenario_specific_assumptions.map((a,j) =>
+                <li key={j}>{a.title}: {a.value}{a.rationale ? ` (נימוק: ${a.rationale})` : ""}</li>)}</ul>
+            </>}
           </section>) : <p>{missing}</p>}
         </section>
-        <section><h2>הנחות מקצועיות</h2>
+        <section><h2>השוואת חלופות לפי החלטות שמורות</h2>
+          <p>השוואה זו מציגה החלטות שנרשמו בלבד. היא אינה השוואת הכנסות נטו או ערך נוכחי.</p>
+          <table><thead><tr><th>חלופה</th><th>הקצאות לקצבה</th><th>הקצאות להון</th><th>תוצאה כספית מאומתת</th></tr></thead>
+            <tbody>{current.scenarios.map(s => <tr key={s.scenario_id}>
+              <td>{s.name}{s.preferred ? " (מועדפת)" : ""}</td>
+              <td>{s.decisions.filter(d => d.action === "pension").length}</td>
+              <td>{s.decisions.filter(d => d.action === "capital_asset").length}</td>
+              <td>{financial && s.scenario_id === financial.scenario_id && s.version === financial.scenario_version
+                ? "קיימת ראיה פיננסית חלקית בחלופה המועדפת"
+                : "טרם הופקה תוצאה כשירה להשוואה"}</td>
+            </tr>)}</tbody>
+          </table>
+        </section>
+        <section><h2>הנחות כלליות של המתכנן</h2>
           {current.assumptions.length ? <ul>{current.assumptions.map((a,i)=>
-            <li key={i}>{a.title}: {a.value}. {a.rationale}</li>)}</ul> : <p>{missing}</p>}
+            <li key={i}>{a.title}: {a.value}. {a.rationale}</li>)}</ul> : <p>לא תועדו הנחות כלליות. הנחות ייחודיות מוצגות בכל חלופה בנפרד.</p>}
         </section>
         <section><h2>מידע חסר</h2>
           {current.missing_information.length ? <ul>{current.missing_information.map((a,i)=>
             <li key={i}>{a.label} ({heLabel(a.status)})</li>)}</ul> : <p>לא תועד מידע חסר ברשומות הרלוונטיות.</p>}
         </section>
+        {financial && <section>
+          <h2>תוצאות תכנון מאומתות לחלופה המועדפת</h2>
+          <p>הנתונים חושבו מהמקורות ומהחלטות החלופה בגרסה {financial.scenario_version}.
+            זו סימולציה תכנונית בלבד, לא אישור מוסדי או הוראת ביצוע.</p>
+          <p>קצבה חודשית ברוטו: {pensionGross === null ? "לא ניתן להציג תוצאה כשירה" : amount(pensionGross) + " (אומדן בלבד)"}</p>
+          {receipts.length > 0 && <table><thead><tr><th>חודש</th><th>תקבול הוני מתוכנן</th></tr></thead>
+            <tbody>{receipts.map((r, i) => <tr key={r.decision_id + ":" + i}>
+              <td>{r.month}</td><td>{amount(r.planned_receipt_ils)}</td>
+            </tr>)}</tbody></table>}
+          <p>מס אישי, הכנסה נטו ו-NPV לא חושבו. העדר תוצאה אינו אפס.</p>
+        </section>}
         <section><h2>מגבלות ואזהרות</h2>
           {current.warnings.map((a,i)=><p key={i} className="m12-warning">{a}</p>)}
-          <p>תוצאות M09, M10 ו-Stage 6 אינן משויכות באופן מאומת לבחירת M11.
-            אין במסמך תחזית קצבה, מס, פטור או תזרים שנוצרה לצורך הפקתו.</p>
+          {financial
+            ? <p>הנספח הפיננסי משויך לחלופה המועדפת ולאותה גרסה. תוצאות שאינן כשירות אינן מוצגות כסכומים.</p>
+            : <p>לא קיימת כרגע ראיית חישוב מאוחדת ועדכנית לחלופה המועדפת. מוצגים נתוני המקור וההחלטות בלבד.</p>}
         </section>
         <footer><p>טיוטה למטרות בחינה מקצועית. אין להסתמך עליה כאישור לתוצאות חסומות או בלתי מאומתות.</p></footer>
       </article>

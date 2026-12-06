@@ -26,7 +26,19 @@ _LABELS = {
     "verified": "אומת", "unverified": "טרם אומת", "partially verified": "אומת חלקית",
     "collected - not yet reviewed": "נאסף וטרם נבדק", "missing": "חסר",
     "open": "פתוח", "resolved": "נפתר", "needs_revalidation": "נדרשת בדיקה מחדש",
-    "draft": "טיוטה", "pension": "קצבה", "capital_asset": "הון",
+    "draft": "טיוטה", "pension": "קצבה", "capital_asset": "הקצאה לנכס הוני",
+    "capitalization_planned": "היוון מתוכנן (ללא חישוב תקבול)",
+    "grant": "מענק", "pension_component": "רכיב מוצר פנסיוני",
+    "PLANNED_WITHDRAWAL": "משיכת פיצויים מתוכננת",
+    "PLANNED_PENSION_CONTINUITY": "רצף קצבה מתוכנן",
+    "PLANNED_SEVERANCE_CONTINUITY": "רצף פיצויים מתוכנן",
+    "UNDECIDED": "טרם הוחלט", "DRAFT_ONLY": "תכנון בלבד, ללא ביצוע",
+    "BLOCKED_SOURCE_STALE": "מקור השתנה, נדרש אימות מחדש",
+    "BLOCKED_SCENARIO_VERSION_STALE": "גרסת חלופה השתנתה, נדרש אימות מחדש",
+    "BLOCKED_SCENARIO_NOT_ACTIVE": "חלופה לא פעילה",
+    "BLOCKED_SOURCE_MISSING_OR_FOREIGN": "המקור אינו זמין או אינו משויך לתיק",
+    "BLOCKED_COMPONENT_OVERALLOCATED": "הקצאה חורגת מיתרת הרכיב",
+    "BLOCKED_GRANT_COMPONENT_OVERLAP_UNRECONCILED": "חפיפה בלתי מיושבת בין מענק לרכיב פיצויים",
     "פיצויים_מעסיק_נוכחי": "פיצויים מעסיק נוכחי",
     "פיצויים_לאחר_התחשבנות": "פיצויים לאחר התחשבנות",
     "פיצויים_שלא_עברו_התחשבנות": "פיצויים שלא עברו התחשבנות",
@@ -44,6 +56,19 @@ def _he(value):
     if value is None or value == "":
         return "לא נמסר"
     return _LABELS.get(str(value), str(value))
+
+def _date(value):
+    """Display source dates in DD/MM/YYYY while retaining ISO in storage/API."""
+    if value is None or value == "":
+        return "לא נמסר"
+    from datetime import date as _date_type
+    if isinstance(value, _date_type):
+        return value.strftime("%d/%m/%Y")
+    text = str(value)
+    try:
+        return _date_type.fromisoformat(text[:10]).strftime("%d/%m/%Y")
+    except ValueError:
+        return text
 
 def _money(value):
     """Format existing source amounts without converting absence to zero."""
@@ -89,9 +114,9 @@ def render_pdf(doc: dict) -> bytes:
         story.append(item)
     story += [_p("טיוטת תכנון פרישה",19),
               _p("מסמך עבודה בלבד. אין לראות בו תכנון סופי או אישור תקינות חישובים."),
-              _p("מועד הפקה UTC: "+doc["generated_at"][:19].replace("T"," "))]
+              _p("מועד הפקה: "+_date(doc["generated_at"])+" "+doc["generated_at"][11:16]+" UTC")]
     client=doc["client"]
-    retirement = ("תאריך "+client["planned_retirement_date"] if client["planned_retirement_date"]
+    retirement = ("תאריך "+_date(client["planned_retirement_date"]) if client["planned_retirement_date"]
                   else "גיל "+str(client["planned_retirement_age"])
                   if client["planned_retirement_age"] is not None else "לא נמסר")
     section("פרטי הלקוח")
@@ -99,11 +124,19 @@ def render_pdf(doc: dict) -> bytes:
           [[client["name"],_he(client.get("employment_status")),retirement]])
     section("מוצרים פנסיוניים - נתוני מקור")
     table(["מוצר","גוף מנהל","סוג","יתרה מדווחת ₪","מועד נתונים","אימות"],
-          [[p["name"],p["provider"],_he(p["type"]),_money(p["reported_total"]),p["statement_date"],_he(p["verification"])]
+          [[p["name"],p["provider"],_he(p["type"]),(_money(p["reported_total"]) if p.get("reported_total") is not None
+              else ("לא נמסרה יתרה כוללת. יתרות הרכיבים מפורטות בטבלה." if p.get("components") else "לא נמסרה יתרה כוללת.")),_date(p["statement_date"]),_he(p["verification"])]
            for p in doc["pension_products"]])
+    component_rows = [
+        [p["name"], _he(c["component"]), _money(c["balance"])]
+        for p in doc["pension_products"] for c in p.get("components", [])
+    ]
+    if component_rows:
+        section("יתרות רכיבים מדווחות - ללא חישוב יתרה מצרפית")
+        table(["מוצר", "רכיב", "יתרת רכיב ₪"], component_rows)
     section("נכסי הון")
     table(["נכס","סוג","שווי ידוע ₪","מועד נתונים","אימות"],
-          [[a["name"],_he(a["category"]),_money(a["value"]),a["value_date"],_he(a["verification"])]
+          [[a["name"],_he(a["category"]),_money(a["value"]),_date(a["value_date"]),_he(a["verification"])]
            for a in doc["capital_assets"]])
     section("הכנסות והוצאות מדווחות (ללא תחזית)")
     table(["סוג","תיאור","סכום ₪","תדירות","אימות"],
@@ -119,10 +152,34 @@ def render_pdf(doc: dict) -> bytes:
     for scenario in doc["scenarios"]:
         story.append(_p(scenario["name"]+(" (מועדפת)" if scenario["preferred"] else "")
                         +(" - מחייבת אימות" if scenario["status"]=="needs_revalidation" else "")))
-        table(["רכיב","החלטה","סכום שהוזן ₪","מצב"],
-              [[_he(d["component"]),_he(d["action"]),
-                _money(d["declared_amount"]),_he(d["validation_state"])] for d in scenario["decisions"]])
+        story.append(_p("מועד פרישה בחלופה: " + (_date(scenario.get("retirement_date")) if scenario.get("retirement_date") else "טרם נקבע")))
+        table(["מוצר / מקור", "רכיב","החלטה","סכום שהוזן ₪","מועד","מצב"],
+              [[d.get("source_product_name") or d.get("source_product_id"),_he(d["component"]),_he(d["action"]),
+                _money(d["declared_amount"]),_date(d["effective_date"]),
+                _he(d["validation_state"]) + (" - דרוש אימות" if d["validation_state"] == "needs_revalidation" else "")] for d in scenario["decisions"]])
+        choices = scenario.get("severance_planning_decisions", [])
+        if choices:
+            story.append(_p("החלטות פיצויים והמשכיות - תכנון בלבד, ללא חישוב תקבול", 10))
+            table(["סוג מקור", "מזהה מקור", "החלטה", "סכום מתוכנן ₪", "מועד", "מצב"], [
+                [_he(c["source_kind"]), c["source_id"], _he(c["choice"]),
+                 _money(c.get("planned_amount_ils")), _date(c.get("planned_date")),
+                 _he(c.get("state")) + (" - דרוש אימות" if c.get("state") != "DRAFT_ONLY" else "")]
+                for c in choices
+            ])
+        if any(d["action"] == "capitalization_planned" for d in scenario["decisions"]):
+            story.append(_p("היוון מתוכנן הוא החלטת תכנון בלבד. לא חושב תקבול מהיוון.", 9))
+        for assumption in scenario.get("scenario_specific_assumptions", []):
+            story.append(_p("הנחה ייחודית: " + assumption["title"] + " - " + assumption["value"]
+                            + " (נימוק: " + assumption["rationale"] + ")"))
     if not doc["scenarios"]: story.append(_p("אין חלופות פעילות."))
+    section("השוואת חלופות - מצב תכנון בלבד")
+    table(["חלופה","החלטות שמורות","קצבה בתכנון","הון בתכנון","תוצאה כספית מאומתת"], [
+        [scenario["name"], str(len(scenario["decisions"])),
+         str(sum(1 for d in scenario["decisions"] if d["action"] == "pension")),
+         str(sum(1 for d in scenario["decisions"] if d["action"] == "capital_asset")),
+         "ראו נספח התוצאות אם צורף; אין להשוות ברוטו לנטו"]
+        for scenario in doc["scenarios"]
+    ])
     unified = doc.get("unified_financial_results")
     if unified:
         section("תוצאות מאוחדות לחלופה - אומדן וראיות בלבד")
@@ -167,10 +224,10 @@ def render_pdf(doc: dict) -> bytes:
         for key, label in names.items():
             reasons = unified["domains"][key].get("blockers", [])
             if reasons:
-                story.append(_p(label + " - סיבות חסימה: " + ", ".join(reasons), 8))
+                story.append(_p(label + " - חסום עד השלמת בדיקות המקור והכשירות. פירוט מקצועי בסביבת העבודה.", 8))
         net_reasons = unified["net_income"].get("blockers", [])
         if net_reasons:
-            story.append(_p("הכנסה נטו - סיבות חסימה: " + ", ".join(net_reasons), 8))
+            story.append(_p("הכנסה נטו - לא הופקה בהיעדר חישוב מס אישי מאומת.", 8))
         severance_planning = unified["domains"]["severance"].get("planning")
         if severance_planning:
             section("בחירות פיצויים בתכנון - ללא אישור תשלום או פטור")
@@ -211,14 +268,14 @@ def render_pdf(doc: dict) -> bytes:
         if events:
             section("פעולות הון ופיצויים מתוכננות - לא תשלומים בפועל")
             table(["מקור", "מועד מתוכנן", "סכום תכנוני", "מצב"], [
-                [row["source_kind"], row["event_date"] or "מועד חסר",
+                [row["source_kind"], _date(row["event_date"]),
                  _money(row["hypothetical_amount_ils"]), row["state"]]
                 for row in events
             ])
         story.append(_p("זהו נספח תכנוני. אינו מהווה אישור מוסדי, אישור רשות המסים או תוכנית סופית."))
-    section("הנחות המתכנן")
+    section("הנחות כלליות של המתכנן (הנחות ייחודיות מוצגות בכל חלופה)")
     for a in doc["assumptions"]: story.append(_p(a["title"]+": "+a["value"]))
-    if not doc["assumptions"]: story.append(_p("לא תועדו הנחות."))
+    if not doc["assumptions"]: story.append(_p("לא תועדו הנחות כלליות."))
     section("מידע חסר")
     for m in doc["missing_information"]: story.append(_p(m["label"]+" - "+_he(m["status"])))
     if not doc["missing_information"]: story.append(_p("לא נרשם מידע חסר; אין בכך אישור לשלמות התיק."))

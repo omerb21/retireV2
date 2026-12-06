@@ -33,7 +33,8 @@ def reconcile_inert_manifest_allocations(manifest: dict) -> dict:
     allocated: dict[tuple[str, str], Decimal] = defaultdict(lambda: Decimal("0.00"))
     decisions: dict[tuple[str, str], list[str]] = defaultdict(list)
     action_amounts: dict[tuple[str, str], dict[str, Decimal]] = defaultdict(
-        lambda: {"pension": Decimal("0.00"), "capital_asset": Decimal("0.00")}
+        lambda: {"pension": Decimal("0.00"), "capital_asset": Decimal("0.00"),
+                 "capitalization_planned": Decimal("0.00")}
     )
     reasons: dict[tuple[str, str], set[str]] = defaultdict(set)
     inactive = valid["scenario_status"] != "draft"
@@ -44,6 +45,8 @@ def reconcile_inert_manifest_allocations(manifest: dict) -> dict:
         decisions[key].append(decision_id)
         allocated[key] += Decimal(decision["amount"])
         action_amounts[key][decision["action"]] += Decimal(decision["amount"])
+        if decision["action"] == "capitalization_planned":
+            reasons[key].add("CAPITALIZATION_FINANCIAL_RESULT_UNAVAILABLE")
         source = decision["source"]
         if source is None:
             reasons[key].add("SOURCE_MISSING")
@@ -94,6 +97,8 @@ def reconcile_inert_manifest_allocations(manifest: dict) -> dict:
             "allocation_by_action": {
                 "pension": format(action_amounts[key]["pension"], ".2f"),
                 "capital_asset": format(action_amounts[key]["capital_asset"], ".2f"),
+                **({"capitalization_planned": format(action_amounts[key]["capitalization_planned"], ".2f")}
+                   if action_amounts[key]["capitalization_planned"] else {}),
             },
             "unallocated": format(remainder, ".2f") if remainder is not None else None,
             "decision_ids": sorted(decisions[key]),

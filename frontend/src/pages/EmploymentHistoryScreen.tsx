@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
+import { HebrewDateInput } from "../components/HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
 
 import {
   ApiTransportError,
@@ -247,8 +249,8 @@ export function EmploymentHistoryScreen() {
               <article>
                 <h3>{record.employer_name}</h3>
                 <p>Employment Record ID: {record.employment_record_id}</p>
-                <p>Work Start Date: {record.work_start_date}</p>
-                <p>Work End Date: {record.work_end_date ?? "Ongoing"}</p>
+                <p>Work Start Date: {formatIsoDate(record.work_start_date)}</p>
+                <p>Work End Date: {formatIsoDate(record.work_end_date) || "Ongoing"}</p>
                 <p>Current Employment: {record.is_current ? "Yes" : "No"}</p>
                 {record.notes ? <p>Notes: {record.notes}</p> : null}
                 <p>
@@ -281,10 +283,9 @@ export function EmploymentHistoryScreen() {
         <p>
           <label>
             Work Start Date
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.workStartDate}
-              onChange={(event) => setFormState((current) => ({ ...current, workStartDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, workStartDate: value }))}
               required
             />
           </label>
@@ -292,10 +293,9 @@ export function EmploymentHistoryScreen() {
         <p>
           <label>
             Work End Date
-            <input
-              type="date"
+            <HebrewDateInput
               value={formState.workEndDate}
-              onChange={(event) => setFormState((current) => ({ ...current, workEndDate: event.target.value }))}
+              onChange={(value) => setFormState((current) => ({ ...current, workEndDate: value }))}
             />
           </label>
         </p>

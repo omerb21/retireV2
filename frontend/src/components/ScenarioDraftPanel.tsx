@@ -2,15 +2,19 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { PensionProduct } from "../api/pensionProductsApi";
 import { preserveEditedDecisionId } from "./scenarioDraftEdit";
 import { ScenarioStage6Panel } from "./ScenarioStage6Panel";
+import { HebrewDateInput } from "./HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
 import { ScenarioConversionMatrix } from "./ScenarioConversionMatrix";
+import { ScenarioSpecificAssumptionsPanel } from "./ScenarioSpecificAssumptionsPanel";
 import { previewDraftDecision, type CheckedPermissionComponent } from "../api/scenarioDraftPermissionApi";
-import { ScenarioSeverancePlanningPanel } from "./ScenarioSeverancePlanningPanel";
+
 import { ScenarioFixationProfessionalReviewPanel } from "./ScenarioFixationProfessionalReviewPanel";
 import { ScenarioMonthlyComparisonPanel } from "./ScenarioMonthlyComparisonPanel";
+import { ScenarioOverviewComparison } from "./ScenarioOverviewComparison";
 import { M11PreferredScenarioPanel } from "./M11PreferredScenarioPanel";
 import { readStage6GrossResultsCapability } from "../api/scenarioStage6Api";
 import {
-  archiveScenarioDraft, createScenarioDraft, duplicateScenarioDraft, listScenarioDrafts,
+  archiveScenarioDraft, createScenarioDraft, duplicateScenarioDraft, listScenarioDrafts, setScenarioRetirementDate,
   renameScenarioDraft, replaceScenarioDraft, readCalculationAdmission,
   type CalculationAdmissionEvidence, type DraftDecisionInput, type ScenarioDraft,
 } from "../api/scenarioDraftsApi";
@@ -55,7 +59,7 @@ function SavedDecisionEvidence({ clientId, scenarioId, scenarioVersion, decision
   const changed = result.data && (decision.product_version_at_review === null
     || result.data.preview_product_version !== decision.product_version_at_review);
   const unverified = decision.validation_state === "needs_revalidation" || changed || result.stale;
-  const action = decision.action === "pension" ? "קצבה" : "הון";
+  const action = decision.action === "pension" ? "קצבה" : decision.action === "capitalization_planned" ? "היוון מתוכנן" : "נכס הוני";
   return <div role="region" aria-label={`ראיות החלטה ${decision.decision_id}`}>
     <p>מקור: <bdi>{decision.source_product_id}</bdi> / <bdi>{decision.source_component_id}</bdi>
       {" | "}גרסת מקור בשמירה: {decision.product_version_at_review ?? "UNKNOWN"}
@@ -93,6 +97,7 @@ interface Props {
   preferredScenarioId?: string | null;
   onScenarioSelected?: (scenarioId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  retirementAge?: number | null;
 }
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "אירעה שגיאה בשמירת הטיוטה.";
@@ -109,12 +114,13 @@ function preferredDraftId(
 const exactAmount = (value: string): boolean => /^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?$/.test(value) && !/^0+(?:\.0{1,2})?$/.test(value);
 export function ScenarioDraftPanel({
   clientId, products, initialSource, view = "planning",
-  preferredScenarioId = null, onScenarioSelected, onDirtyChange,
+  preferredScenarioId = null, onScenarioSelected, onDirtyChange, retirementAge = null,
 }: Props) {
   const [drafts, setDrafts] = useState<ScenarioDraft[]>([]);
   const [localSelected, setLocalSelected] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [rename, setRename] = useState("");
+  const [retirementDateInput, setRetirementDateInput] = useState("");
   const [editingDecisionId, setEditingDecisionId] = useState<string | null>(null);
   const [source, setSource] = useState("");
   const [amount, setAmount] = useState("");
@@ -184,6 +190,7 @@ export function ScenarioDraftPanel({
     return () => { admissionEpoch.current++; controller.abort(); };
   }, [clientId, active?.scenario_id, active?.version, admissionRefresh]);
   const visibleAdmission = admission?.identity === admissionIdentity ? admission : null;
+  useEffect(() => { setRetirementDateInput(active?.retirement_date ?? ""); }, [clientId, active?.scenario_id, active?.retirement_date]);
   function selectScenario(id: string, savedByCreate = false) {
     if (!savedByCreate && id !== selected && (formDirty || conversionDirty)) {
       setError("יש לשמור או לבטל את קלט התכנון לפני החלפת חלופה.");
@@ -423,11 +430,16 @@ export function ScenarioDraftPanel({
         {item.name}{item.status === "archived" ? " (בארכיון)" : ""}
       </button>)}
     </div>}
-    {view === "planning" && <M11PreferredScenarioPanel key={clientId} clientId={clientId}
-      scenarios={visibleDrafts} onChooseScenario={selectScenario}/>}
+    {view === "results" && <ScenarioOverviewComparison clientId={clientId} scenarios={visibleDrafts} retirementAge={retirementAge}/>}
     {active && <div>
+      {view === "planning" && <form onSubmit={event => { event.preventDefault(); if (busy) return; setBusy(true); setError(null); void setScenarioRetirementDate(clientId, active, retirementDateInput || null).then(() => reload(active.scenario_id)).catch(cause => setError(cause instanceof Error ? cause.message : "לא ניתן לשמור מועד פרישה.")).finally(() => setBusy(false)); }}>
+        <label>מועד פרישה בחלופה <HebrewDateInput value={retirementDateInput} onChange={setRetirementDateInput} disabled={busy || active.status !== "draft"} /></label>
+        <button type="submit" disabled={busy || active.status !== "draft" || retirementDateInput === (active.retirement_date ?? "")}>שמור מועד פרישה בחלופה</button>
+        <p>מועד הפרישה נשמר לחלופה בלבד. מועד תחילת הקצבה ומועדי המשיכה מוגדרים בנפרד.</p>
+      </form>}
       {view === "results" && <h3>{active.name}</h3>}
-      <section aria-label="ראיית קבלה לחישוב" className="professional-workspace__boundary">
+      <details aria-label="בדיקות תקינות מקצועיות" className="professional-workspace__boundary">
+        <summary>מצב כשירות התוצאות והשלמות נדרשות</summary>
         <h3>מצב בדיקת קבלה של חלופה שמורה</h3>
         <p>חלופה: {active.name} | מזהה: <bdi>{active.scenario_id}</bdi> | גרסה: {active.version} | מצב טיוטה: {active.status}</p>
         <p>בדיקת השרת היא ראיה מוגבלת לקריאה בלבד, ולא אישור מקצועי או הרשאה לחישוב.</p>
@@ -440,8 +452,8 @@ export function ScenarioDraftPanel({
                 && visibleAdmission.evidence.financial_result ? <div role="status">
                   <p>תחזית קצבה חודשית ברוטו, אומדן תכנוני שאינו התחייבות מוסדית: <strong>
                     {visibleAdmission.evidence.financial_result.monthly_pension_gross_ils} ₪</strong></p>
-                  <p>מועד יעד הקצבה שאליו הותאם המקדם בתרחיש: {visibleAdmission.evidence.financial_result.comparison_basis.retirement_target_date}
-                    {" | "}תאריך נתוני המקור: {visibleAdmission.evidence.financial_result.comparison_basis.source_reference_date}</p>
+                  <p>מועד יעד הקצבה שאליו הותאם המקדם בתרחיש: {formatIsoDate(visibleAdmission.evidence.financial_result.comparison_basis.retirement_target_date)}
+                    {" | "}תאריך נתוני המקור: {formatIsoDate(visibleAdmission.evidence.financial_result.comparison_basis.source_reference_date)}</p>
                   <p>תאריך התחולה המוסדי של מקדם הקצבה לא אומת.</p>
                   {visibleAdmission.evidence.financial_result.coefficient_provenance.map(item =>
                     <p key={item.decision_id}>מקדם: {item.factor_value}{" | "}מקור: {item.factor_evidence_reference}
@@ -456,20 +468,48 @@ export function ScenarioDraftPanel({
             </>}
         <p>יתרות והקצאות בתכנון אינן חישוב מס, נטו או הרשאת ביצוע. תחזית ברוטו תוצג רק עם ראיות חישוב תקפות.</p>
         <button type="button" onClick={() => setAdmissionRefresh(n => n + 1)}>רענן ראיית קבלה (קריאה בלבד)</button>
-      </section>
+      </details>
+      {view === "planning" && <ScenarioSpecificAssumptionsPanel
+        key={`specific-assumptions:${clientId}:${active.scenario_id}`}
+        clientId={clientId} scenario={active} onSaved={async id => { await reload(id); }} />}
       {view === "planning" && <ScenarioConversionMatrix
         key={`${clientId}:${active.scenario_id}`}
+        clientId={clientId} onSeveranceSaved={async id => { await reload(id); }}
         products={products} scenario={active} disabled={active.status !== "draft"}
         busy={busy} initialSource={initialSource}
-        onApply={saveConversionBatch} onDirtyChange={setConversionDirty} />}
-      {view === "planning" && <ScenarioSeverancePlanningPanel
-        key={`severance:${clientId}:${active.scenario_id}`}
-        clientId={clientId} scenario={active} products={products}
-        onSaved={async id => { await reload(id); }} />}
-      {view === "planning" && <ScenarioFixationProfessionalReviewPanel
-        key={`fixation-review:${clientId}:${active.scenario_id}`}
-        clientId={clientId} scenario={active}
-        onScenarioRefresh={async () => { await reload(active.scenario_id); }} />}
+        onApply={saveConversionBatch} onDirtyChange={setConversionDirty}
+        onEditDecision={decision => {
+          if (conversionDirty) { setError("יש לשמור או לבטל את ההקצאה הפתוחה לפני עריכת החלטה קיימת."); return; }
+          beginEdit(decision);
+        }}
+        onRemoveDecision={id => {
+          if (conversionDirty) { setError("יש לשמור או לבטל את ההקצאה הפתוחה לפני מחיקה."); return; }
+          const index = active.decisions.findIndex(d => d.decision_id === id);
+          if (index >= 0) void remove(index);
+        }} />}
+      {view === "planning" && editingDecisionId !== null && <div>
+        {<form onSubmit={addDecision} aria-label="עריכת המרה מתוכננת">
+          <h4>עריכת המרה</h4>
+          <p>רכיב: <strong>{sources.find(item => item.key === source)?.label ?? "המקור אינו זמין בתיק"}</strong></p>
+          <label>סכום מתוכנן (₪) <input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)}/></label>
+          <label>יעד <select value={action} onChange={event => setAction(event.target.value as DraftDecisionInput["action"])}>
+            <option value="pension">קצבה — טיוטה</option>
+            <option value="capitalization_planned">היוון מתוכנן</option>
+            <option value="capital_asset">הון — טיוטה</option>
+          </select></label>
+          <label>תאריך תכנון <HebrewDateInput value={effectiveDate} onChange={setEffectiveDate}/></label>
+          <button type="submit" disabled={busy || !source || !exactAmount(amount) || !effectiveDate}>שמור שינוי</button>
+          <button type="button" onClick={() => { setEditingDecisionId(null); setAmount(""); }}>בטל עריכה</button>
+        </form>}
+      </div>}
+      {view === "planning" && <details className="professional-workspace__advanced">
+        <summary>הכרעות פיצויים, מענקים וקיבוע זכויות לפעולות שנבחרו</summary>
+        <p>בדיקות מקצועיות הנדרשות לצורך תוצאה כשירה. הנתונים וההחלטות שנשמרו בחלופה אינם מוזנים מחדש.</p>
+        <ScenarioFixationProfessionalReviewPanel
+          key={`fixation-review:${clientId}:${active.scenario_id}`}
+          clientId={clientId} scenario={active}
+          onScenarioRefresh={async () => { await reload(active.scenario_id); }} />
+      </details>}
       {view === "results" && stage6Enabled && active.decisions.length > 0 &&
         <ScenarioStage6Panel key={`${clientId}:${active.scenario_id}:${active.version}:${active.status}`}
           clientId={clientId} scenario={active} onSaved={reload} autoInspectAllocations/>}
@@ -490,34 +530,26 @@ export function ScenarioDraftPanel({
         <button type="button" disabled={busy} onClick={() => void run(() => duplicateScenarioDraft(clientId, active.scenario_id, active.name + " — העתק"))}>שכפל חלופה</button>
         <button type="button" disabled={busy} onClick={() => void run(() => archiveScenarioDraft(clientId, active))}>העבר לארכיון</button>
         </details>
-        {editingDecisionId !== null && <form onSubmit={addDecision} aria-label="עריכת המרה מתוכננת">
-          <h4>עריכת המרה</h4>
-          <p>רכיב: <strong>{sources.find(item => item.key === source)?.label ?? "המקור אינו זמין בתיק"}</strong></p>
-          <label>סכום מתוכנן (₪) <input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)}/></label>
-          <label>יעד <select value={action} onChange={event => setAction(event.target.value as DraftDecisionInput["action"])}>
-            <option value="pension">קצבה — טיוטה</option>
-            <option value="capital_asset">הון — טיוטה</option>
-          </select></label>
-          <label>תאריך תכנון <input type="date" value={effectiveDate} onChange={event => setEffectiveDate(event.target.value)}/></label>
-          <button type="submit" disabled={busy || !source || !exactAmount(amount) || !effectiveDate}>שמור שינוי</button>
-          <button type="button" onClick={() => { setEditingDecisionId(null); setAmount(""); }}>בטל עריכה</button>
-        </form>}
+
       </>}
-      <h4>המרות מתוכננות בחלופה ({active.decisions.length})</h4>
+      <details className="professional-workspace__advanced">
+      <summary>החלטות שמורות וכלי בדיקה מקצועית ({active.decisions.length})</summary>
       <ul className="scenario-conversion__saved">{active.decisions.map((decision, index) => <li key={decision.decision_id}>
         <strong>{sources.find(item => item.componentId === decision.source_component_id)?.label ?? decision.component_code}</strong>
-        {" "} - {decision.amount} ₪ {decision.action === "pension" ? "לקצבה" : "להון"}
-        {" "} - ביצוע מתוכנן: {decision.effective_date}
-        <SavedDecisionEvidence key={`${clientId}:${active.scenario_id}:${active.version}:${decision.decision_id}`}
-          clientId={clientId} scenarioId={active.scenario_id} scenarioVersion={active.version} decision={decision}/>
+        {" "} - {decision.amount} ₪ {decision.action === "pension" ? "לקצבה" : decision.action === "capitalization_planned" ? "היוון מתוכנן (ללא חישוב תקבול)" : "לנכס הוני (לא משיכה או היוון)"}
+        {" "} - ביצוע מתוכנן: {formatIsoDate(decision.effective_date)}
+        <details><summary>בדיקות מקור והרשאות</summary><SavedDecisionEvidence key={`${clientId}:${active.scenario_id}:${active.version}:${decision.decision_id}`}
+          clientId={clientId} scenarioId={active.scenario_id} scenarioVersion={active.version} decision={decision}/></details>
         {active.status !== "archived" && <>
           <button disabled={busy} type="button" onClick={() => beginEdit(decision)}>ערוך</button>
           <button disabled={busy} type="button" onClick={() => void remove(index)}>מחק המרה</button>
         </>}
-      </li>)}</ul>
+      </li>)}</ul></details>
       </>}
     </div>}
     {view === "results" && stage6Enabled &&
       <ScenarioMonthlyComparisonPanel clientId={clientId} scenarios={visibleDrafts}/>}
+    {view === "results" && <M11PreferredScenarioPanel key={clientId} clientId={clientId}
+      scenarios={visibleDrafts} onChooseScenario={selectScenario}/>}
   </section>;
 }

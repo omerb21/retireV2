@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatIsoDate, formatIsoTimestamp, parseHebrewDate } from "./dateFormat";
+import { formatIsoDate, formatIsoMonth, formatIsoTimestamp, parseHebrewDate, parseHebrewMonth } from "./dateFormat";
 
 describe("Hebrew date contract", () => {
   it("formats ISO dates as unambiguous DD/MM/YYYY", () => {
@@ -27,5 +27,11 @@ describe("Hebrew date contract", () => {
 
   it("renders timestamps without exposing raw ISO", () => {
     expect(formatIsoTimestamp("2026-08-30T12:34:00Z")).toMatch(/^30\/08\/2026 \d{2}:\d{2}$/);
+  });
+
+  it("formats and parses a month without adding a day", () => {
+    expect(formatIsoMonth("2030-02")).toBe("02/2030");
+    expect(parseHebrewMonth("02/2030")).toBe("2030-02");
+    expect(parseHebrewMonth("13/2030")).toBeNull();
   });
 });

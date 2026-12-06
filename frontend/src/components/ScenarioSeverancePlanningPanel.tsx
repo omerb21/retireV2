@@ -6,6 +6,7 @@ import {
   type SeveranceChoiceInput, type SeveranceChoiceKind, type SavedSeveranceChoice,
   type SeverancePlanningSnapshot,
 } from "../api/scenarioSeverancePlanningApi";
+import { HebrewDateInput } from "./HebrewDateInput";
 
 const OPTIONS: Array<{ value: SeveranceChoiceKind; label: string }> = [
   { value: "UNDECIDED", label: "טרם הוכרע" },
@@ -27,6 +28,8 @@ interface Props {
   scenario: ScenarioDraft;
   products: PensionProduct[];
   onSaved: (scenarioId: string) => Promise<void>;
+  sourceComponentId?: string | null;
+  grantsOnly?: boolean;
 }
 const key = (kind: string, id: string) => kind + ":" + id;
 function validAmount(text: string): boolean {
@@ -52,7 +55,7 @@ function maxAllowed(text: string, capacity: string | null): boolean {
   return cents(text) <= cents(capacity);
 }
 
-export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, onSaved }: Props) {
+export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, onSaved, sourceComponentId = null, grantsOnly = false }: Props) {
   const [snapshot, setSnapshot] = useState<SeverancePlanningSnapshot | null>(null);
   const [choices, setChoices] = useState<SeveranceChoiceInput[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,8 +79,8 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
         throw Error("התקבלה תשובת פיצויים בהקשר לקוח או חלופה שגויים.");
       }
       setSnapshot(fresh);
-      setChoices(fresh.choices.map(({ source_kind, source_id, choice, planned_amount_ils }) =>
-        ({ source_kind, source_id, choice, planned_amount_ils })));
+      setChoices(fresh.choices.map(({ source_kind, source_id, choice, planned_amount_ils, planned_date }) =>
+        ({ source_kind, source_id, choice, planned_amount_ils, planned_date: planned_date ?? null })));
     }).catch(cause => {
       if (alive) setError(cause instanceof Error ? cause.message : "לא ניתן לטעון החלטות פיצויים.");
     }).finally(() => { if (alive) setLoading(false); });
@@ -105,6 +108,9 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
   const uniqueSources = sources.filter((source, index) =>
     sources.findIndex(candidate => candidate.source_kind === source.source_kind &&
       candidate.source_id === source.source_id) === index);
+  const visibleSources = grantsOnly ? uniqueSources.filter(source => source.source_kind === "grant")
+    : sourceComponentId === null ? uniqueSources : uniqueSources.filter(source =>
+    source.source_kind === "pension_component" && source.source_id === sourceComponentId);
   const savedMap = new Map<string, SavedSeveranceChoice>(
     (snapshot?.choices ?? []).map(item => [key(item.source_kind, item.source_id), item]),
   );
@@ -116,7 +122,7 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
         key(source.source_kind, source.source_id));
       return [...remaining, {
         source_kind: source.source_kind, source_id: source.source_id,
-        choice: value, planned_amount_ils: null,
+        choice: value, planned_amount_ils: null, planned_date: null,
       }];
     });
     setNotice(null);
@@ -132,6 +138,7 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
     if (!editable || !snapshot) return;
     const invalid = choices.find(choice => {
       if (choice.choice === "UNDECIDED") return choice.planned_amount_ils !== null;
+      if (choice.choice === "PLANNED_WITHDRAWAL" && (!choice.planned_date || !choice.planned_amount_ils)) return true;
       if (choice.planned_amount_ils === null) return false;
       const source = uniqueSources.find(item => key(item.source_kind, item.source_id) ===
         key(choice.source_kind, choice.source_id));
@@ -150,6 +157,7 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
         clientId, scenario.scenario_id, snapshot.scenario_version,
         choices.map(choice => ({
           ...choice, planned_amount_ils: normalizeAmount(choice.planned_amount_ils),
+          planned_date: choice.planned_date ?? null,
         })),
       );
       setSnapshot(saved);
@@ -164,7 +172,7 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
   const existingKeys = new Set(uniqueSources.map(source => key(source.source_kind, source.source_id)));
   const unavailable = (snapshot?.choices ?? []).filter(item =>
     !existingKeys.has(key(item.source_kind, item.source_id)));
-  return <section aria-label="תכנון פיצויים ומענקים" className="scenario-workflow">
+  return <section id="scenario-severance-planning" aria-label="תכנון פיצויים ומענקים" className="scenario-workflow" tabIndex={-1}>
     <h4>פיצויים ומענקים - החלטות בחלופה</h4>
     <p className="professional-workspace__boundary">
       בחירות תכנון בלבד. אין כאן אישור רצף, פטור ממס, משיכה מותרת, תשלום בפועל או סכום נטו.
@@ -173,8 +181,8 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {snapshot && <form onSubmit={event => void submit(event)}>
-      {uniqueSources.length === 0 && <p>לא נמצאו מענקים או רכיבי פיצויים בתיק.</p>}
-      {uniqueSources.map(source => {
+      {visibleSources.length === 0 && <p>לא נמצא רכיב פיצויים זמין במקור שנבחר.</p>}
+      {visibleSources.map(source => {
         const code = key(source.source_kind, source.source_id);
         const selected = choices.find(item => key(item.source_kind, item.source_id) === code);
         const saved = savedMap.get(code);
@@ -192,11 +200,15 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
             </select>
           </label>
           {selected && selected.choice !== "UNDECIDED" && <label>
-            סכום מתוכנן (₪), לא חובה{" "}
+            {selected.choice === "PLANNED_WITHDRAWAL" ? "סכום משיכה מתוכנן (₪), חובה" : "סכום מתוכנן (₪), לא חובה"}{" "}
             <input inputMode="decimal" value={selected.planned_amount_ils ?? ""}
               disabled={!editable || source.capacity === null}
               onChange={event => setAmount(source, event.target.value)}
               aria-invalid={invalid} />
+          </label>}
+          {selected?.choice === "PLANNED_WITHDRAWAL" && <label>מועד משיכה מתוכנן
+            <HebrewDateInput value={selected.planned_date ?? ""} required disabled={!editable}
+              onChange={value => setChoices(current => current.map(item => key(item.source_kind, item.source_id) === code ? { ...item, planned_date: value || null } : item))} />
           </label>}
           {saved && <p role="status">
             {saved.state === "DRAFT_ONLY" ? "בחירה שמורה - תכנון בלבד" :
@@ -204,7 +216,7 @@ export function ScenarioSeverancePlanningPanel({ clientId, scenario, products, o
           </p>}
         </div>;
       })}
-      {unavailable.map(item => <p key={key(item.source_kind, item.source_id)} role="alert">
+      {unavailable.filter(item => grantsOnly ? item.source_kind === "grant" : sourceComponentId === null || item.source_id === sourceComponentId).map(item => <p key={key(item.source_kind, item.source_id)} role="alert">
         מקור {item.source_id}: {BLOCKERS[item.state] ?? "המקור אינו זמין. הבחירה אינה מאושרת."}
         {" "}<button type="button" disabled={!editable}
           onClick={() => setChoices(current => current.filter(choice =>

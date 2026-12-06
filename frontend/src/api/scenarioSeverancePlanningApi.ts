@@ -9,6 +9,7 @@ export interface SeveranceChoiceInput {
   source_id: string;
   choice: SeveranceChoiceKind;
   planned_amount_ils: string | null;
+  planned_date?: string | null;
 }
 
 export interface SavedSeveranceChoice extends SeveranceChoiceInput {

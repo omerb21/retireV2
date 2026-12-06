@@ -25,6 +25,7 @@ export interface PlanCell {
   allocated: bigint;
   available: bigint | null;
   blocked: string | null;
+  draftActions: DraftDecisionInput["action"][];
 }
 
 export interface PlanRow { product: PensionProduct; cells: PlanCell[] }
@@ -61,9 +62,24 @@ export function buildPlanRows(products: PensionProduct[], decisions: ScenarioDra
         balance, allocated,
         available: balance == null || blocked ? null : balance - allocated,
         blocked,
+        // Product API supplies the existing canonical destination matrix. A
+        // planned commutation is a draft intent, not a destination permission.
+        draftActions: component ? [
+          ...(typeof component.allowed_destinations?.pension === "string" ? ["pension" as const] : []),
+          ...(typeof component.allowed_destinations?.capital === "string" ? ["capital_asset" as const] : []),
+          "capitalization_planned",
+        ] : [],
       };
     }),
   }));
+}
+
+/** A batch choice may never omit a selected source silently. */
+export function commonDraftActions(cells: readonly PlanCell[]): DraftDecisionInput["action"][] {
+  if (!cells.length || cells.some(cell => cell.blocked || !cell.componentId ||
+      cell.available === null || cell.available <= 0n)) return [];
+  const actions: DraftDecisionInput["action"][] = ["pension", "capital_asset", "capitalization_planned"];
+  return actions.filter(action => cells.every(cell => cell.draftActions.includes(action)));
 }
 
 /** Program and column selection must fail as a unit if even one positive balance
@@ -94,7 +110,7 @@ export function buildPlanDecisions(
   if (!rawDate || Number.isNaN(rawDate.getTime()) || rawDate.toISOString().slice(0, 10) !== effectiveDate) {
     throw Error("יש לבחור תאריך המרה תקין.");
   }
-  if (action !== "pension" && action !== "capital_asset") throw Error("יעד ההמרה אינו תקין.");
+  if (action !== "pension" && action !== "capital_asset" && action !== "capitalization_planned") throw Error("יעד ההמרה אינו תקין.");
   if (!selectedKeys.length || new Set(selectedKeys).size !== selectedKeys.length) {
     throw Error("יש לבחור יתרה אחת או יותר.");
   }
@@ -109,6 +125,9 @@ export function buildPlanDecisions(
     if (!cell || !cell.componentId || cell.blocked || cell.available === null || cell.available <= 0n) {
       throw Error("לפחות אחת מהיתרות שנבחרו אינה זמינה להקצאה. יש לטעון מחדש.");
     }
+    if (!cell.draftActions.includes(action)) {
+      throw Error("הפעולה אינה זמינה לפי נתוני המקור לפחות לאחד מהרכיבים שנבחרו.");
+    }
     const amount = exactSingle ?? cell.available;
     if (amount <= 0n || amount > cell.available || amount > 99999999999999999999n) {
       throw Error("הסכום חורג מהיתרה הפנויה של הרכיב.");
@@ -120,4 +139,42 @@ export function buildPlanDecisions(
       amount: planMoney(amount), action, effective_date: effectiveDate,
     };
   });
+}
+
+/** Split one source between the two decision actions supported by the closed
+ * ScenarioDraft contract.  This is not a withdrawal or a commutation. */
+export function buildSplitPlanDecisions(
+  rows: PlanRow[],
+  selectedKey: string,
+  pensionAmount: string,
+  pensionDate: string,
+  capitalAssetAmount: string,
+  capitalAssetDate: string,
+  capitalizationAmount = "",
+  capitalizationDate = "",
+): DraftDecisionInput[] {
+  const lookup = new Map(rows.flatMap(row => row.cells.map(cell => [cell.key, cell] as const)));
+  const cell = lookup.get(selectedKey);
+  const pension = pensionAmount === "" ? 0n : planCents(pensionAmount);
+  const capital = capitalAssetAmount === "" ? 0n : planCents(capitalAssetAmount);
+  const capitalization = capitalizationAmount === "" ? 0n : planCents(capitalizationAmount);
+  if (!cell || !cell.componentId || cell.blocked || cell.available === null || cell.available <= 0n) {
+    throw Error("היתרה שנבחרה אינה זמינה לפיצול. יש לטעון מחדש.");
+  }
+  if (pension === null || pension < 0n || capital === null || capital < 0n
+      || capitalization === null || capitalization < 0n) {
+    throw Error("כל חלק בפיצול חייב להיות סכום לא שלילי עם עד שתי ספרות אחרי הנקודה.");
+  }
+  const parts = [pension, capital, capitalization].filter(amount => amount > 0n);
+  if (parts.length < 2) throw Error("יש להזין לפחות שתי פעולות חיוביות לצורך פיצול.");
+  if (pension + capital + capitalization > cell.available) {
+    throw Error("סכומי הפיצול חורגים מהיתרה הפנויה של הרכיב.");
+  }
+  const result: DraftDecisionInput[] = [];
+  if (pension > 0n) result.push(buildPlanDecisions(rows, [selectedKey], "pension", pensionDate, planMoney(pension))[0]);
+  if (capital > 0n) result.push(buildPlanDecisions(rows, [selectedKey], "capital_asset", capitalAssetDate, planMoney(capital))[0]);
+  if (capitalization > 0n) result.push(buildPlanDecisions(
+    rows, [selectedKey], "capitalization_planned", capitalizationDate, planMoney(capitalization),
+  )[0]);
+  return result;
 }

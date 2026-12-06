@@ -1,4 +1,5 @@
 """Closed request shape for draft-only severance planning choices."""
+from datetime import date
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -12,6 +13,7 @@ class SeverancePlanningChoice(BaseModel):
         "PLANNED_PENSION_CONTINUITY", "PLANNED_SEVERANCE_CONTINUITY",
     ]
     planned_amount_ils: str | None = None
+    planned_date: date | None = None
 
 
 class SeverancePlanningReplace(BaseModel):

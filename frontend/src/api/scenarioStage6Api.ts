@@ -1,5 +1,40 @@
 import { apiFetch, buildApiUrl } from "./apiBase";
 
+export interface WorkflowFinancialEvidence {
+  schema_version: string;
+  identity: {client_id: number; scenario_id: string; scenario_version: number; scenario_status: string};
+  manifest_fingerprint: string;
+  result_fingerprint: string;
+  execution_allowed: false;
+  domain_results: {
+    pension_gross: {state: string; result: ScenarioPensionAggregate | null; result_fingerprint: string | null};
+    monthly_cashflow: {state: string; result: ScenarioMonthlyCashflow | null; result_fingerprint: string | null};
+    capital: {state: string; result: {
+      projection_kind: string;
+      projection: {projected_sources: Array<{source_id: string; projected_amount: string; price_basis: string}>};
+    } | null; result_fingerprint: string | null};
+  };
+  hypothetical_withdrawal_simulation: {
+    client_id: number; scenario_id: string; scenario_version: number;
+    manifest_fingerprint: string; execution_allowed: false;
+    dated_planning_receipts: Array<{
+      month: string; decision_id: string; event_date: string; planned_receipt_ils: string;
+      receipt_kind: "PLANNED_NOT_PAID_OR_AUTHORIZED";
+    }>;
+    capital_at_source_reference: Array<{
+      decision_id: string; source_balance_at_reference_ils: string | null;
+      planned_withdrawal_ils: string | null;
+      source_balance_after_all_scenario_allocations_ils: string | null; state: string;
+    }>;
+  };
+}
+export async function readWorkflowFinancialEvidence(clientId: number, scenarioId: string,
+  version: number, month: string | null): Promise<WorkflowFinancialEvidence> {
+  const query = new URLSearchParams({expected_version: String(version)});
+  if (month) query.set("month", month);
+  return read(clientId, scenarioId, "/workflow-financial-evidence?" + query.toString());
+}
+
 export interface ScenarioPensionElection {
   decision_id: string;
   pension_start_date: string;

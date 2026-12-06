@@ -9,9 +9,11 @@ import { PlannerAssumptionsSection } from "./PlannerAssumptionsSection";
 import { RetirementPlanningFactsSection } from "./RetirementPlanningFactsSection";
 import { ActualCapitalizationsSection } from "./ActualCapitalizationsSection";
 import { PORTFOLIO_COMPONENT_COLUMNS } from "../components/portfolioComponentColumns";
-import { getClient, getEmploymentRecords, getGrants, getActualCapitalizations, getCapitalAssets, getRecurringIncomes, getRecurringExpenses, updateEmploymentRecord, createEmploymentRecord, createHistoricalEmploymentSettlement, type ExemptGrantStatus, updateGrant, createGrantForEmployment, linkGrantToEmployment, type GrantItem, type EmploymentRecordItem, type ClientDetailItem } from "../api/clientsApi";
+import { getClient, getEmploymentRecords, getGrants, getActualCapitalizations, getCapitalAssets, getRecurringIncomes, getRecurringExpenses, updateEmploymentRecord, createEmploymentRecord, createHistoricalEmploymentSettlement, deleteEmploymentRecord, type ExemptGrantStatus, updateGrant, createGrantForEmployment, linkGrantToEmployment, deleteGrant, type GrantItem, type EmploymentRecordItem, type ClientDetailItem } from "../api/clientsApi";
 import { listPensionProducts, savePensionProduct, type PensionProduct } from "../api/pensionProductsApi";
 import { heLabel } from "../i18n/he";
+import { HebrewDateInput } from "../components/HebrewDateInput";
+import { formatIsoDate } from "../utils/dateFormat";
 import "./RetirementWorkspaceScreen.css";
 
 const FIXED_CODES = PORTFOLIO_COMPONENT_COLUMNS;
@@ -24,7 +26,7 @@ type ReadState =
   | { state: "ready"; client: ClientDetailItem; products: PensionProduct[] };
 
 const STEPS: Array<{ key: Step; label: string }> = [
-  { key: "client", label: "לקוח ותיק" },
+  { key: "client", label: "תיק לקוח" },
   { key: "portfolio", label: "תיק פנסיוני" },
   { key: "supplement", label: "נתונים משלימים" },
   { key: "scenario", label: "תכנון תרחישים" },
@@ -51,6 +53,18 @@ function uniqueProductSelection(items: Selection[]): string | null {
     ? items[0].productId : null;
 }
 
+function mappingWarnings(product: PensionProduct): string[] {
+  const labels: Record<string, string> = {
+    unmapped_layer: "שכבת יתרה במקור לא מופתה לרכיב מקצועי",
+    unmapped_product_type: "סוג המוצר במקור אינו ממופה",
+    unmapped_fallback_role: "תפקיד הרכיב החלופי במקור אינו ממופה",
+  };
+  return [...new Set((product.source_history ?? []).flatMap(source => source.diagnostics)
+    .filter(diagnostic => Object.prototype.hasOwnProperty.call(labels, diagnostic.code) || diagnostic.unresolved === true
+      || diagnostic.state === "SOURCE_PRESENT_NONZERO_UNMAPPED")
+    .map(diagnostic => Object.prototype.hasOwnProperty.call(labels, diagnostic.code) ? labels[diagnostic.code] : "יתרה במקור טרם מופתה לרכיב מקצועי"))];
+}
+
 const WORKSPACE_STEPS: readonly Step[] = ["client", "portfolio", "supplement", "scenario", "results"];
 function workspaceStep(search: string): Step {
   const requested = new URLSearchParams(search).get("step");
@@ -70,6 +84,7 @@ export function RetirementWorkspaceScreen() {
   const [read, setRead] = useState<ReadState>({ state: "loading" });
   const [step, setStep] = useState<Step>(() => workspaceStep(location.search));
   const [chosenComponent, setChosenComponent] = useState<{ productId: string; componentCode: string } | null>(null);
+  const ledgerScrollRef = useRef<HTMLDivElement>(null);
   const [scenarioChoice, setScenarioChoice] = useState<{ clientId: number; scenarioId: string } | null>(null);
   // Never reuse another client's scenario, including during A -> B async transitions.
   const chosenScenarioId = scenarioChoice?.clientId === clientId ? scenarioChoice.scenarioId : null;
@@ -195,8 +210,8 @@ export function RetirementWorkspaceScreen() {
         return;
       }
       const entries = [
-        groups[0].map(item => ({ client_id: item.client_id, title: item.employer_name, detail: item.work_start_date + " עד " + (item.work_end_date ?? "כיום") })),
-        groups[1].map(item => ({ client_id: item.client_id, title: item.employer_name ?? "מענק ללא שם מעסיק", detail: "מועד קבלה: " + item.grant_receipt_date + " · מענק פטור מדווח: " + (item.exempt_grant_amount ?? "לא נמסר") })),
+        groups[0].map(item => ({ client_id: item.client_id, title: item.employer_name, detail: formatIsoDate(item.work_start_date) + " עד " + (formatIsoDate(item.work_end_date) || "כיום") })),
+        groups[1].map(item => ({ client_id: item.client_id, title: item.employer_name ?? "מענק ללא שם מעסיק", detail: "מועד קבלה: " + formatIsoDate(item.grant_receipt_date) + " · מענק פטור מדווח: " + (item.exempt_grant_amount ?? "לא נמסר") })),
         groups[2].map(item => ({ client_id: item.client_id, title: item.source_label ?? "היוון בפועל", detail: "מועד: " + item.capitalization_date + " · סכום: " + item.amount })),
         groups[3].map(item => ({ client_id: item.client_id, title: item.asset_description, detail: "שווי ידוע: " + (item.known_value_amount ?? "לא נמסר") + " · מצב: " + heLabel(item.verification_state) })),
         groups[4].map(item => ({ client_id: item.client_id, title: item.description, detail: "סכום מדווח: " + item.amount + " · " + heLabel(item.frequency) + " · " + heLabel(item.amount_basis) })),
@@ -346,6 +361,42 @@ export function RetirementWorkspaceScreen() {
       setGrantEdit(null);
       setGrantCreating(false);
       setGrantCreatingForPeriod(null);
+    } catch (reason) {
+      if (activeClient.current === clientId && grantSaveGeneration.current === generation) setGrantError(errorText(reason));
+    } finally {
+      if (activeClient.current === clientId && grantSaveGeneration.current === generation) setGrantSaving(false);
+    }
+  }
+
+  async function removeEmployment(record: EmploymentRecordItem) {
+    if (employmentSaving || grantSaving || activeClient.current !== clientId) return;
+    if (!window.confirm(`להסיר את תקופת ההעסקה אצל ${record.employer_name}?`)) return;
+    const generation = ++employmentSaveGeneration.current;
+    setEmploymentSaving(true);
+    setEmploymentError(null);
+    try {
+      await deleteEmploymentRecord(clientId, record.employment_record_id);
+      if (activeClient.current !== clientId || employmentSaveGeneration.current !== generation) return;
+      setSupplementGeneration(value => value + 1);
+    } catch (reason) {
+      if (activeClient.current === clientId && employmentSaveGeneration.current === generation) {
+        setEmploymentError(errorText(reason));
+      }
+    } finally {
+      if (activeClient.current === clientId && employmentSaveGeneration.current === generation) setEmploymentSaving(false);
+    }
+  }
+
+  async function removeGrant(record: GrantItem) {
+    if (employmentSaving || grantSaving || activeClient.current !== clientId) return;
+    if (!window.confirm(`להסיר את המענק של ${record.employer_name ?? "המעסיק"}?`)) return;
+    const generation = ++grantSaveGeneration.current;
+    setGrantSaving(true);
+    setGrantError(null);
+    try {
+      await deleteGrant(clientId, record.grant_id);
+      if (activeClient.current !== clientId || grantSaveGeneration.current !== generation) return;
+      setSupplementGeneration(value => value + 1);
     } catch (reason) {
       if (activeClient.current === clientId && grantSaveGeneration.current === generation) setGrantError(errorText(reason));
     } finally {
@@ -506,6 +557,9 @@ export function RetirementWorkspaceScreen() {
     setSelection([]);
     setError(null);
     setStep(next);
+    const params = new URLSearchParams(location.search);
+    params.set("step", next);
+    navigate({search: "?" + params.toString()}, {replace: true});
   }
   function openSavedScenarioFromSelection() {
     if (selection.length !== 1 || draft !== null || saveState === "saving") return;
@@ -619,7 +673,7 @@ export function RetirementWorkspaceScreen() {
         <p className="professional-workspace__sub">פרטים הדרושים להתמצאות בעבודה. מידע בקרה מפורט נשאר במסכים הייעודיים.</p>
         <dl className="professional-workspace__identity">
           <div><dt>שם</dt><dd>{client.full_name}</dd></div>
-          <div><dt>תאריך לידה</dt><dd>{client.birth_date ?? "לא נמסר"}</dd></div>
+          <div><dt>תאריך לידה</dt><dd>{formatIsoDate(client.birth_date) || "לא נמסר"}</dd></div>
           <div><dt>מספר מוצרים בתיק</dt><dd>{products.length}</dd></div>
         </dl>
         <div className="professional-workspace__actions">
@@ -635,6 +689,40 @@ export function RetirementWorkspaceScreen() {
       </section>}
       {step === "portfolio" && <section aria-label="טבלת התיק הפנסיוני">
         <h1>התיק הפנסיוני</h1>
+        {(() => {
+          const summary = (location.state as {importSummary?: {
+            fileCount?: number; productCount?: number; exceptionFiles?: string[];
+            browserTransportMs?: number; navigationStartedAt?: number;
+            timings?: {server_file_read_ms?: number; identity_ms?: number;
+              parse_ms?: number; map_prepare_ms?: number; database_phase_ms?: number;
+              server_total_ms?: number};
+          }} | null)?.importSummary;
+          if (!summary || !Number.isSafeInteger(summary.fileCount)
+              || !Number.isSafeInteger(summary.productCount)
+              || !Array.isArray(summary.exceptionFiles)) return null;
+          return <div role="status" className="professional-workspace__boundary">
+            <p>התקבלה תוצאת קליטה: {summary.fileCount} קבצים, {summary.productCount} מוצרים.</p>
+            {summary.exceptionFiles.length > 0 && <p role="alert">
+              בקבצים הבאים קיימים פרטים שלא מופו באופן מלא, ויש לבדוק אותם מול המקור:
+              {" "}{summary.exceptionFiles.join(", ")}.
+            </p>}
+            <p>נתוני המקור הם עובדתיים. הצלחת הקליטה אינה אישור לתכנון או לביצוע.</p>
+            {summary.timings && <details><summary>מדידת שלבי הקליטה (אלפיות שנייה)</summary>
+              <dl>
+                <dt>קריאת קבצים בשרת</dt><dd>{summary.timings.server_file_read_ms ?? "לא נמדד"}</dd>
+                <dt>זיהוי לקוח</dt><dd>{summary.timings.identity_ms ?? "לא נמדד"}</dd>
+                <dt>פענוח XML</dt><dd>{summary.timings.parse_ms ?? "לא נמדד"}</dd>
+                <dt>מיפוי והכנת אצווה</dt><dd>{summary.timings.map_prepare_ms ?? "לא נמדד"}</dd>
+                <dt>שלב מסד הנתונים</dt><dd>{summary.timings.database_phase_ms ?? "לא נמדד"}</dd>
+                <dt>סה"כ שרת כולל Commit</dt><dd>{summary.timings.server_total_ms ?? "לא נמדד"}</dd>
+                <dt>זמן בקשה בדפדפן כולל תקשורת ושרת</dt><dd>{summary.browserTransportMs ?? "לא נמדד"}</dd>
+                <dt>מפתיחת הקליטה ועד להצגת תיק הלקוח</dt>
+                <dd>{typeof summary.navigationStartedAt === "number" ? Math.round(performance.now() - summary.navigationStartedAt) : "לא נמדד"}</dd>
+              </dl>
+              <p>זמן בקשת הדפדפן כולל העלאה, תקשורת ועיבוד. זמן העלאת הרשת לבדו לא הופרד.</p>
+            </details>}
+          </div>;
+        })()}
         <p className="professional-workspace__sub">טבלת עבודה אחת: בחירת רכיבים, בדיקת התאמות ותיקון נתוני אמת.</p>
         <p className="professional-workspace__boundary">
           <strong>מצב נתוני אמת.</strong> תיקון יתרה או סיווג משנה את הנתון העובד לאחר שמירה מפורשת.
@@ -649,29 +737,44 @@ export function RetirementWorkspaceScreen() {
           <label><input type="checkbox" checked={discrepancyOnly} disabled={draft !== null || saveState === "saving"} onChange={event => { setDiscrepancyOnly(event.target.checked); setSelection([]); }}/> הצג רק פערי התאמה</label>
           <span>{shownProducts.length} מתוך {products.length} מוצרים</span>
         </div>
-        <div className="professional-workspace__ledger" role="region" aria-label="טבלת רכיבים נגללת" tabIndex={0}>
+        <div className="scenario-conversion__scroll-tools" role="group" aria-label="ניווט אופקי בתיק הפנסיוני">
+          <button type="button" onClick={() => ledgerScrollRef.current?.scrollBy({ left: -480, behavior: "smooth" })}>גלול שמאלה</button>
+          <button type="button" onClick={() => ledgerScrollRef.current?.scrollBy({ left: 480, behavior: "smooth" })}>גלול ימינה</button>
+        </div>
+        <div ref={ledgerScrollRef} dir="rtl" className="professional-workspace__ledger" role="region" aria-label="טבלת רכיבים נגללת" tabIndex={0}>
           <table>
             <thead>
-              <tr><th scope="col">תוכנית / פוליסה</th><th scope="col">גוף מנהל</th><th scope="col">יתרה מדווחת</th><th scope="col">מצב מקור וקליטה</th>
+              <tr><th scope="col">תוכנית / פוליסה</th><th scope="col">גוף מנהל</th>
+                <th scope="col">תאריך התחלה</th><th scope="col">סוג מוצר</th><th scope="col">מעסיקים היסטוריים</th>
+                <th scope="col">יתרה</th>
                 {columns.map(([code, label]) => <th key={code} scope="col" title={label}>{label}</th>)}
-                <th scope="col">פער</th>
+                <th scope="col">יתרה מדווחת</th><th scope="col">פער</th>
               </tr>
             </thead>
             <tbody>
               {shownProducts.map(product => {
-                const unmapped = product.source_history?.some(source => source.diagnostics.some(
-                  diagnostic => diagnostic.state === "SOURCE_PRESENT_NONZERO_UNMAPPED" && diagnostic.unresolved === true,
-                )) ?? false;
                 return <tr key={product.product_id}>
                 <th scope="row"><strong>{product.product_name}</strong><small>חשבון {product.account_reference ?? "לא נמסר"}</small>
-                  {unmapped && <span role="alert">נתון מקור לא מסווג: יתרה לא ממופה לרכיב מקצועי. אפס ברכיב אינו ראיה ליתרת אפס במקור.</span>}
                 </th>
                 <td>{product.provider_name ?? "לא נמסר"}</td>
-                <td><bdi>{money(product.reported_product_total)}</bdi></td>
-                <td>{product.source_kind === "imported" ? "נקלט ממקור" : "מוצר ידני"}
-                  {product.source_history?.length ? ` · ${product.source_history.length} רשומות מקור` : " · ללא היסטוריית מקור"} 
-                  {unmapped && <strong> · נדרש בירור</strong>}
-                </td>
+                <td>{formatIsoDate(product.start_date) || "לא נמסר"}</td>
+                <td>{product.product_type || "לא נמסר"}</td>
+                <td>{product.historical_employers.length ? product.historical_employers.join(", ") : "לא נמסר"}</td>
+                {(() => {
+                  const value = product.reconciliation.product_component_sum;
+                  const missing = value == null || value === "";
+                  const warnings = mappingWarnings(product);
+                  const state = missing ? "missing" : warnings.length ? "unverified" : "component-sum";
+                  return <td className={`professional-workspace__balance is-${state}`}>
+                    <bdi>{money(value)}</bdi>
+                    <small>{missing ? "נתון חסר — אין להציג כאפס"
+                      : warnings.length ? "סכום רכיבי הכספים, קיימת אי־ודאות במיפוי"
+                      : "סכום רכיבי הכספים בלבד, לא יתרה מאומתת"}</small>
+                    {warnings.length > 0 && <ul aria-label="התרעות מיפוי למוצר">
+                      {warnings.map(warning => <li key={warning}>{warning}</li>)}
+                    </ul>}
+                  </td>;
+                })()}
                 {columns.map(([code, label]) => {
                   const value = product.components[code];
                   const selected = selection.some(item => item.productId === product.product_id && item.code === code);
@@ -684,12 +787,53 @@ export function RetirementWorkspaceScreen() {
                     <bdi>{money(value)}</bdi>
                   </button>}</td>;
                 })}
-                <td><bdi>{money(product.reconciliation.product_discrepancy)}</bdi></td>
+                <td><bdi>{money(product.reported_product_total)}</bdi></td>
+                <td><bdi>{money(product.reconciliation.product_discrepancy)}</bdi>
+                  <small>{product.reconciliation.product_discrepancy == null ? "לא ניתן לחשב פער"
+                    : Number(product.reconciliation.product_discrepancy) === 0 ? "ללא פער כספי" : "פער כספי"}</small>
+                </td>
               </tr>})}
-              {shownProducts.length === 0 && <tr><td colSpan={columns.length + 5}>אין מוצרים התואמים לסינון.</td></tr>}
+              {shownProducts.length === 0 && <tr><td colSpan={columns.length + 9}>אין מוצרים התואמים לסינון.</td></tr>}
             </tbody>
           </table>
         </div>
+        <section className="professional-workspace__source-reconciliation" aria-label="פערי מיפוי ונתוני מקור">
+          <h2>פערי מיפוי ואבחנות מקור</h2>
+          <p>פערי מקור מוצגים גם אם יתרות הרכיבים תואמות לסך המדווח. יתרה חסרה אינה אפס.</p>
+          {products.map(product => {
+            const diagnostics = product.source_history?.flatMap(source => source.diagnostics || []) || [];
+            const unresolved = diagnostics.filter(d => d.code === "unmapped_layer"
+              || d.code === "unmapped_product_type" || d.code === "reported_total_mismatch"
+              || d.code === "unmapped_fallback_role"
+              || (d.unresolved === true && d.state === "SOURCE_PRESENT_NONZERO_UNMAPPED"));
+            const missing = product.reported_product_total == null;
+            const zero = product.reported_product_total === "0.00" || product.reported_product_total === "0";
+            if (!unresolved.length && !missing && !zero) return null;
+            return <details key={product.product_id} className="professional-workspace__source-item">
+              <summary><strong>{product.product_name}</strong> (חשבון {product.account_reference ?? "לא נמסר"}) -
+                {missing ? " לא נמסרה יתרה" : zero ? " יתרה מדווחת אפס" : " יתרה מדווחת " + money(product.reported_product_total)}
+                {unresolved.length > 0 ? " | נדרשת בדיקת מיפוי" : ""}
+              </summary>
+              {missing && <p>לא קיימת יתרת חשבון מדווחת במקור. אין להסיק מכך שהיתרה אפס.</p>}
+              {zero && <p>המקור מדווח במפורש על יתרה אפס.</p>}
+              {unresolved.map((d, index) => <p key={index}>
+                {d.code === "unmapped_layer" ? "שכבת יתרה ללא סיווג מקצועי"
+                  : d.code === "unmapped_product_type" ? "סוג מוצר ללא מיפוי"
+                  : d.code === "unmapped_fallback_role" ? "שורת יתרה ללא סיווג תגמולים"
+                  : d.code === "reported_total_mismatch" ? "פער בין חיסכון מצטבר לערך פדיון"
+                  : "יתרה מדווחת שלא מופתה"}
+                {d.value != null ? ": " + String(d.value) + " ₪" : ""}
+                {d.code === "unmapped_layer" ? " | רכיב " + String(d.role ?? "לא נמסר") + ", תקופה " + String(d.period ?? "לא נמסרה") : ""}
+              </p>)}
+              {product.source_history?.length ? <details><summary>מקורות ואבחנות מפורטות</summary>
+                {product.source_history.map(source => <details key={source.checksum}>
+                  <summary>{source.filename ?? "קובץ מקור"}</summary>
+                  <pre>{JSON.stringify(source.diagnostics.filter(item => item.code !== "source_fields"), null, 2)}</pre>
+                </details>)}
+              </details> : null}
+            </details>;
+          })}
+        </section>
         <section className="professional-workspace__selection-panel" aria-label="פעולות על רכיבים שנבחרו">
           <strong>{selection.length ? selection.length + " רכיבים נבחרו" : "בחר יתרה או מספר יתרות בטבלה"}</strong>
           <p>תיקון כמה רכיבים באותו מוצר נשמר בפעולה אחת עם בקרת גרסה. שינוי הסיווג אינו המרה.</p>
@@ -726,18 +870,19 @@ export function RetirementWorkspaceScreen() {
       </section>}
       {step === "supplement" && <section>
         <h1>נתונים משלימים</h1>
+        <p>בחר קטגוריה להוספה או לעריכה. הוצאות שוטפות נפתחות רק לפי הצורך ואינן תנאי לתכנון שאינו מנתח הוצאות.</p>
         <p className="professional-workspace__sub">נתוני הלקוח מוצגים ממסד הנתונים. ניתן לערוך כאן מידע חסר, הנחות, תעסוקה, מענקים, היוונים, נכסי הון, הכנסות והוצאות. ממשקים מקצועיים ייעודיים נשארים זמינים.</p>
-        <div className="professional-workspace__identity" aria-label="מידע חסר והנחות מתכנן">
+        <details className="professional-workspace__advanced"><summary>מידע חסר והנחות תכנון כלליות</summary>
           <AdvisoryMissingInformationSection key={`missing:${clientId}`} clientId={clientId} />
           <PlannerAssumptionsSection key={`assumptions:${clientId}`} clientId={clientId} />
-        </div>
+        </details>
         <section aria-label="עורכי נתונים משלימים PKG-02">
-          <p role="note">PKG02-CONCURRENCY-001: שמירת היוונים בפועל, נכסי הון, הכנסות והוצאות שוטפות מוגנת בבקרת גרסה אטומית במסד הנתונים (CAS). במקרה של התנגשות השמירה נדחית ויש להשוות לנתונים המעודכנים. ההגנה חלה על פעולות אלו בלבד.</p>
-          {(supplementCategory === null || supplementCategory === 2) && <ActualCapitalizationsSection
+          <p role="note">שמירת נתונים מוגנת מפני דריסת שינויים. אם המידע השתנה מאז פתיחתו, תתבקש לרענן ולבדוק אותו לפני שמירה.</p>
+          {(supplementCategory === 2) && <ActualCapitalizationsSection
             key={`actual-capitalizations:${clientId}`} parsedClientId={clientId}
             onDirtyChange={dirty => onSupplementDirty("actual-capitalizations", dirty)}
             onSaved={notifySupplementSaved} />}
-          {(supplementCategory === null || supplementCategory === 3 || supplementCategory === 4 || supplementCategory === 5) &&
+          {(supplementCategory === 3 || supplementCategory === 4 || supplementCategory === 5) &&
           <RetirementPlanningFactsSection key={`facts:${clientId}:${supplementCategory ?? "all"}`}
             clientId={clientId} onFactSaved={notifySupplementSaved} onDirtyChange={onSupplementDirty}
             includeKeys={supplementCategory === 3 ? ["capital-assets"]
@@ -749,16 +894,19 @@ export function RetirementWorkspaceScreen() {
         {supplementError && <p role="alert">{supplementError}</p>}
         {linkError && <p role="alert">{linkError}</p>}
         {supplement?.clientId === clientId && !supplementError && <>
-          <nav aria-label="סינון נתונים משלימים" className="professional-workspace__supplement-filter">
-            <button type="button" aria-pressed={supplementCategory === null} onClick={() => chooseSupplementCategory(null)}>כל הנתונים</button>
-            {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
-              <button key={label} type="button" aria-pressed={supplementCategory === index} onClick={() => chooseSupplementCategory(index)}>{label} ({supplement.groups[index].length})</button>)}
-          </nav>
+          <label className="professional-workspace__category-picker">קטגוריית נתונים משלימים
+            <select value={supplementCategory === null ? "all" : String(supplementCategory)}
+              onChange={event => chooseSupplementCategory(event.target.value === "all" ? null : Number(event.target.value))}>
+              <option value="all">כל שש הקטגוריות</option>
+              {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
+                <option key={label} value={index}>{label} ({supplement.groups[index].length})</option>)}
+            </select>
+          </label>
           <div className="professional-workspace__identity">
           {(["רשומות תעסוקה", "מענקים", "היוונים בפועל", "נכסי הון", "הכנסות נוספות", "הוצאות שוטפות"] as const).map((label, index) =>
             (supplementCategory === null || supplementCategory === index) && <section key={label} className={supplement.groups[index].length ? "has-records" : "is-empty"}>
               <h2>{label} ({supplement.groups[index].length})</h2>
-              {index === 0 && <p>אפשר להוסיף או לתקן רשומת תעסוקה כאן. מחיקה במסך המלא.
+              {index === 0 && <p>אפשר להוסיף, לתקן ולהסיר רשומת תעסוקה כאן. תקופה שאליה מקושר מענק מוגנת מהסרה.
                 <button type="button" disabled={employmentSaving || grantSaving} onClick={() => {
                   if (employmentEdit || grantEdit) {
                     setError("יש לשמור או לבטל את העריכה הפתוחה לפני הוספת רשומה.");
@@ -773,15 +921,31 @@ export function RetirementWorkspaceScreen() {
                   });
                   setSupplementCategory(0);
                 }}>הוסף רשומת תעסוקה</button></p>}
-              {index === 1 && <p>ריכוז מענקים מדווחים לתצוגה ובקרה. יצירת מענק חדש מתבצעת מתוך תקופת העסקה היסטורית; מענקים ישנים שלא שויכו נשארים גלויים עד לשיוך מפורש.</p>}
+              {index === 1 && <p>ריכוז מענקים מדווחים לתצוגה ובקרה. יצירת מענק חדש מתבצעת מתוך תקופת העסקה היסטורית; מענקים ישנים שלא שויכו נשארים גלויים עד לשיוך מפורש.
+                <button type="button" disabled={employmentSaving || grantSaving} onClick={() => {
+                  if (employmentEdit || grantEdit) {
+                    setError("יש לשמור או לבטל את העריכה הפתוחה לפני הוספת רשומה.");
+                    return;
+                  }
+                  setError(null);
+                  setEmploymentError(null);
+                  setEmploymentCreating(true);
+                  setEmploymentEdit({
+                    employment_record_id: "", client_id: clientId, employer_name: "",
+                    work_start_date: "", work_end_date: null, is_current: false, notes: null,
+                  });
+                  setSupplementCategory(0);
+                }}>הוסף מענק דרך תקופת העסקה</button></p>}
               {index === 0 ? <p>עריכת תקופות תעסוקה והתחשבנות מתבצעת כאן, באמצעות כפתור "תקן רשומת תעסוקה" בכל תקופה.</p>
-                : index === 1 ? <p>תיקון מענק מתבצע כאן. <Link to={"/clients/" + clientId + "/grants"}>פעולות מענקים נוספות בממשק הוותיק</Link></p>
-                : <p><Link to={"/clients/" + clientId + "/" + (index === 2 ? "actual-capitalizations" : "planning-input")}>פתיחת עריכה: {label}</Link></p>}
+                : index === 1 ? <p>תיקון מענקים מתוך הרשימה. מענק חדש נוצר מתקופת העסקה מתאימה.</p>
+                : <p>הוספה ועריכה של נתונים בקטגוריה זו זמינות כאן, ללא מעבר למסך אחר.</p>}
               {supplement.groups[index].length === 0 ? <p>לא קיימות רשומות</p> : <ul>
                 {supplement.groups[index].map((item, itemIndex) => <li key={itemIndex}>
                   <strong>{item.title}</strong> <span>{item.detail}</span>
                   {index === 1 && grantRecords[itemIndex] && <button type="button" disabled={grantSaving} onClick={() => openSupplementEditor("grant", itemIndex)}>תקן מענק</button>}
+                  {index === 1 && grantRecords[itemIndex] && <button type="button" disabled={grantSaving || employmentSaving} onClick={() => void removeGrant(grantRecords[itemIndex])}>הסר מענק</button>}
                   {index === 0 && employmentRecords[itemIndex] && <button type="button" disabled={employmentSaving} onClick={() => openSupplementEditor("employment", itemIndex)}>תקן רשומת תעסוקה</button>}
+                  {index === 0 && employmentRecords[itemIndex] && <button type="button" disabled={employmentSaving || grantSaving} onClick={() => void removeEmployment(employmentRecords[itemIndex])}>הסר רשומת תעסוקה</button>}
                   {index === 0 && employmentRecords[itemIndex] && !employmentRecords[itemIndex].is_current && <p>
                     מצב מענק פטור: {({
                       not_reviewed: "טרם נבדק", none: "לא התקבל מענק פטור",
@@ -824,7 +988,7 @@ export function RetirementWorkspaceScreen() {
         {employmentEdit && supplement?.clientId === clientId && <form onSubmit={saveEmployment}>
           <h3>{employmentCreating ? "הוספת רשומת תעסוקה" : "תיקון רשומת תעסוקה"}</h3>
           <label>שם מעסיק <input required value={employmentEdit.employer_name} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, employer_name: event.target.value }))} /></label>
-          <label>תאריך תחילה <input type="date" required value={employmentEdit.work_start_date} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, work_start_date: event.target.value }))} /></label>
+          <label>תאריך תחילה <HebrewDateInput required value={employmentEdit.work_start_date} onChange={value => setEmploymentEdit(prev => prev && ({ ...prev, work_start_date: value }))} /></label>
           <label>מועסק כיום <input type="checkbox" checked={employmentEdit.is_current} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, is_current: event.target.checked, work_end_date: event.target.checked ? null : prev.work_end_date }))} /></label>
           {!employmentEdit.is_current && <fieldset>
             <legend>התחשבנות פיצויים בסיום העסקה</legend>
@@ -839,12 +1003,12 @@ export function RetirementWorkspaceScreen() {
             </label>}
             {(employmentCreating && historicalGrantStatus === "recorded") && <>
               <label>מספר תיק ניכויים <input required value={historicalGrantFile} onChange={event => setHistoricalGrantFile(event.target.value)} /></label>
-              <label>מועד קבלת מענק <input required type="date" value={historicalGrantDate} onChange={event => setHistoricalGrantDate(event.target.value)} /></label>
+              <label>מועד קבלת מענק <HebrewDateInput required value={historicalGrantDate} onChange={setHistoricalGrantDate} /></label>
               <label>מענק פיצויים פטור מדווח <input required inputMode="decimal" value={historicalGrantAmount} onChange={event => setHistoricalGrantAmount(event.target.value)} /></label>
             </>}
             <p>זהו רישום עובדתי בלבד. שדות רצפים, מענקים חייבים ואסמכתאות יתווספו לאחר אישור חוזה הנתונים המקצועי.</p>
           </fieldset>}
-          {!employmentEdit.is_current && <label>תאריך סיום <input type="date" value={employmentEdit.work_end_date ?? ""} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, work_end_date: event.target.value || null }))} /></label>}
+          {!employmentEdit.is_current && <label>תאריך סיום <HebrewDateInput value={employmentEdit.work_end_date ?? ""} onChange={value => setEmploymentEdit(prev => prev && ({ ...prev, work_end_date: value || null }))} /></label>}
           <label>הערות <textarea value={employmentEdit.notes ?? ""} onChange={event => setEmploymentEdit(prev => prev && ({ ...prev, notes: event.target.value || null }))} /></label>
           {employmentError && <p role="alert">{employmentError}</p>}
           <button type="submit" disabled={employmentSaving || !employmentEdit.employer_name.trim() || (!employmentEdit.is_current && !employmentEdit.work_end_date)}>{employmentCreating ? "שמור רשומת תעסוקה חדשה" : "שמור תיקון תעסוקה"}</button>
@@ -854,9 +1018,9 @@ export function RetirementWorkspaceScreen() {
           <h3>{grantCreating ? "הוספת מענק לתקופת העסקה" : "תיקון מענק היסטורי"}</h3>
           <label>שם מעסיק <input required value={grantEdit.employer_name ?? ""} onChange={e => setGrantEdit(prev => prev && ({ ...prev, employer_name: e.target.value }))} /></label>
           <label>מספר תיק ניכויים <input required value={grantEdit.employer_withholding_file_number ?? ""} onChange={e => setGrantEdit(prev => prev && ({ ...prev, employer_withholding_file_number: e.target.value }))} /></label>
-          <label>תחילת העסקה <input type="date" required value={grantEdit.employment_start_date} onChange={e => setGrantEdit(prev => prev && ({ ...prev, employment_start_date: e.target.value }))} /></label>
-          <label>סיום העסקה <input type="date" required value={grantEdit.employment_end_date} onChange={e => setGrantEdit(prev => prev && ({ ...prev, employment_end_date: e.target.value }))} /></label>
-          <label>מועד קבלת מענק <input type="date" required value={grantEdit.grant_receipt_date} onChange={e => setGrantEdit(prev => prev && ({ ...prev, grant_receipt_date: e.target.value }))} /></label>
+          <label>תחילת העסקה <HebrewDateInput required value={grantEdit.employment_start_date} onChange={value => setGrantEdit(prev => prev && ({ ...prev, employment_start_date: value }))} /></label>
+          <label>סיום העסקה <HebrewDateInput required value={grantEdit.employment_end_date} onChange={value => setGrantEdit(prev => prev && ({ ...prev, employment_end_date: value }))} /></label>
+          <label>מועד קבלת מענק <HebrewDateInput required value={grantEdit.grant_receipt_date} onChange={value => setGrantEdit(prev => prev && ({ ...prev, grant_receipt_date: value }))} /></label>
           <label>סכום מענק פטור מדווח <input required inputMode="decimal" value={grantEdit.exempt_grant_amount ?? ""} onChange={e => setGrantEdit(prev => prev && ({ ...prev, exempt_grant_amount: e.target.value }))} /></label>
           {grantError && <p role="alert">{grantError}</p>}
           <button type="submit" disabled={grantSaving}>{grantCreating ? "שמור מענק חדש" : "שמור תיקון מענק"}</button>
@@ -874,12 +1038,13 @@ export function RetirementWorkspaceScreen() {
       </section>}
       {step === "results" && <section>
         <h1>תוצאות והשוואה</h1>
-        <M12DraftReportPanel key={clientId} clientId={clientId} />
         <ScenarioDraftPanel clientId={clientId} products={products} view="results"
+          retirementAge={client.m01_case?.planned_retirement_age ?? null}
           preferredScenarioId={chosenScenarioId}
           onScenarioSelected={scenarioId => {
             if (activeClient.current === clientId) setScenarioChoice({ clientId, scenarioId });
           }} />
+        <M12DraftReportPanel key={clientId} clientId={clientId} />
       </section>}
     </div>
   </main>;

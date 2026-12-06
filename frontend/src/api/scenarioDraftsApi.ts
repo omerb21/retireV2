@@ -6,7 +6,7 @@ export interface ScenarioDraftDecision {
   source_component_id: string;
   component_code: string;
   amount: string;
-  action: "pension" | "capital_asset";
+  action: "pension" | "capital_asset" | "capitalization_planned";
   effective_date: string;
   validation_state: "unverified" | "needs_revalidation";
   product_version_at_review: number | null;
@@ -20,6 +20,8 @@ export interface ScenarioDraft {
   name: string;
   status: "draft" | "needs_revalidation" | "archived";
   version: number;
+  retirement_date?: string | null;
+  retirement_age?: number | null;
   created_by: string;
   updated_by: string;
   decisions: ScenarioDraftDecision[];
@@ -53,6 +55,10 @@ async function request<T>(clientId: number, suffix: string, method = "GET", body
 export const listScenarioDrafts = (clientId: number) => request<ScenarioDraft[]>(clientId, "");
 export const createScenarioDraft = (clientId: number, name: string) =>
   request<ScenarioDraft>(clientId, "", "POST", { name });
+export const setScenarioRetirementDate = (clientId: number, scenario: ScenarioDraft, retirementDate: string | null) =>
+  request<ScenarioDraft>(clientId, `/${encodeURIComponent(scenario.scenario_id)}/retirement-date`, "PUT", {
+    expected_version: scenario.version, retirement_date: retirementDate,
+  });
 export const duplicateScenarioDraft = (clientId: number, id: string, name: string) =>
   request<ScenarioDraft>(clientId, `/${encodeURIComponent(id)}/duplicate`, "POST", { name });
 const writeDecision = (decision: DraftDecisionInput): DraftDecisionInput => ({

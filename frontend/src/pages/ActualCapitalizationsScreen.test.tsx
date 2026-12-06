@@ -21,6 +21,28 @@ afterEach(() => {
 });
 
 describe("ActualCapitalizationsScreen", () => {
+  it("keeps the add form available when an empty client returns 404", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ...jsonResponse({ detail: "not found" }),
+      ok: false,
+      status: 404,
+      statusText: "Not Found"
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/clients/7/actual-capitalizations"]}>
+        <Routes>
+          <Route path="/clients/:clientId/actual-capitalizations" element={<ActualCapitalizationsScreen />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("לא נמצאו היוונים בפועל. ניתן להוסיף את הרשומה הראשונה.")).toBeInTheDocument();
+    expect(screen.getByLabelText("סכום")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "הוספת היוון בפועל" })).toBeEnabled();
+  });
+
   it("preserves unsaved capitalization edits after CAS 409 and prevents automatic retry", async () => {
     const row = { capitalization_id: "AC-1", version: 1, client_id: 7, amount: 500, capitalization_date: "2023-01-01", source_label: "Manual", source_basis: null, planner_assertion: null, planner_assertion_basis: null, notes: "Original" };
     const fetchMock = vi.fn((_url: string, init?: RequestInit) => Promise.resolve(init?.method === "PUT"
@@ -97,7 +119,7 @@ describe("ActualCapitalizationsScreen", () => {
     expect(screen.queryByText("Edit and delete are unavailable in this workflow.")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("סכום"), { target: { value: "750" } });
-    fireEvent.change(screen.getByLabelText("תאריך היוון"), { target: { value: "2024-02-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך היוון"), { target: { value: "01/02/2024" } });
     fireEvent.change(screen.getByLabelText("תיאור המקור"), { target: { value: "Imported" } });
     fireEvent.change(screen.getByLabelText("בסיס המקור"), { target: { value: "capitalization certificate" } });
     fireEvent.change(screen.getByLabelText("הצהרת המתכנן"), { target: { value: "advisor confirmed amount" } });
@@ -177,7 +199,7 @@ describe("ActualCapitalizationsScreen", () => {
     );
 
     await screen.findByText("לא נמצאו היוונים בפועל.");
-    fireEvent.change(screen.getByLabelText("תאריך היוון"), { target: { value: "2024-02-01" } });
+    fireEvent.change(screen.getByLabelText("תאריך היוון"), { target: { value: "01/02/2024" } });
     fireEvent.submit(
       screen.getByRole("button", { name: "הוספת היוון בפועל" }).closest("form") as HTMLFormElement
     );

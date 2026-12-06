@@ -110,3 +110,85 @@ def test_multi_page_synthetic_report_preserves_qualified_absence_and_rtl_artifac
     destination = Path("../acceptance-evidence/m12-updated-multipage-synthetic.pdf")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(payload)
+
+def test_491_case9_report_includes_all_plans_without_inventing_receipts(monkeypatch):
+    """Read canonical choices and render the same four values in PDF."""
+    from datetime import date
+    import app.services.m12_draft_report_service as svc
+    import app.services.m12_draft_pdf as pdf
+
+    first = SimpleNamespace(
+        scenario_id="scenario-9", name="חלופה א", version=4,
+        status="draft", retirement_date=date(2027, 2, 4),
+        created_at=None,
+    )
+    second = SimpleNamespace(
+        scenario_id="scenario-10", name="חלופה ב", version=2,
+        status="draft", retirement_date=None, created_at=None,
+    )
+    db = _empty_database()
+    db.scalars.side_effect = [[], [], [], [], [], [], [first, second]]
+    db.scalar.return_value = None
+
+    def canonical(_db, _client_id, scenario_id):
+        decisions = [
+            {"decision_id": "capital-30", "source_product_id": "product-x",
+             "source_component_id": "component-x", "component_code": "תגמולי_עובד_אחרי_2000",
+             "action": "capital_asset", "amount": "30.00",
+             "effective_date": "2027-02-04", "validation_state": "unverified"},
+            {"decision_id": "capitalize-20", "source_product_id": "product-x",
+             "source_component_id": "component-x", "component_code": "תגמולי_עובד_אחרי_2000",
+             "action": "capitalization_planned", "amount": "20.00",
+             "effective_date": "2027-02-04", "validation_state": "needs_revalidation"},
+        ] if scenario_id == first.scenario_id else []
+        return {"decisions": decisions}
+
+    def severance(_db, _client_id, scenario_id):
+        return {"choices": [{
+            "source_kind": "pension_component", "source_id": "severance-c",
+            "choice": "PLANNED_WITHDRAWAL", "planned_amount_ils": "40.00",
+            "planned_date": "2027-02-04", "state": "DRAFT_ONLY",
+        }] if scenario_id == first.scenario_id else []}
+
+    monkeypatch.setattr(svc, "read_scenario", canonical)
+    monkeypatch.setattr(svc, "read_severance_choices", severance)
+    monkeypatch.setattr(svc, "_scenario_assumptions", lambda _db, sid: [
+        {"title": "רגישות", "value": "2.5%", "rationale": "בדיקה"}
+    ] if sid == first.scenario_id else [])
+
+    draft = svc.build(db, 901)
+    a, b = draft["scenarios"]
+    assert [(d["action"], d["declared_amount"]) for d in a["decisions"]] == [
+        ("capital_asset", "30.00"), ("capitalization_planned", "20.00"),
+    ]
+    assert a["decisions"][1]["validation_state"] == "needs_revalidation"
+    assert a["severance_planning_decisions"][0]["planned_amount_ils"] == "40.00"
+    assert a["severance_planning_decisions"][0]["planned_date"] == "2027-02-04"
+    assert a["scenario_specific_assumptions"][0]["value"] == "2.5%"
+    assert b["scenario_specific_assumptions"] == []
+    assert b["severance_planning_decisions"] == []
+    assert draft["cashflow_results"] is None
+    assert "unified_financial_results" not in draft
+
+    draft["pension_products"] = [{
+        "name": "מוצר בדיקה", "type": "provident_fund",
+        "provider": None, "reported_total": None,
+        "statement_date": None, "verification": "unverified",
+        "components": [{"component": "תגמולי_עובד_אחרי_2000", "balance": "100.00"}],
+    }]
+    pdf_text = []
+    original_p = pdf._p
+    def capture(value, *args, **kwargs):
+        pdf_text.append(str(value))
+        return original_p(value, *args, **kwargs)
+    monkeypatch.setattr(pdf, "_p", capture)
+    result = pdf.render_pdf(draft)
+    combined = "\n".join(pdf_text)
+    assert result.startswith(b"%PDF") and len(result) > 1200
+    for expected in ("30.00 ₪", "20.00 ₪", "40.00 ₪", "04/02/2027",
+                     "היוון מתוכנן", "רגישות", "2.5%",
+                     "לא חושב תקבול מהיוון", "דרוש אימות",
+                     "לא נמסרה יתרה כוללת", "100.00 ₪"):
+        assert expected in combined, expected
+    assert combined.count("2.5%") == 1
+    db.commit.assert_not_called()

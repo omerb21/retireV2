@@ -507,6 +507,18 @@
   display: block; font-size: 10px; font-weight: 400;
   white-space: normal; color: #6b7d90;
 }
+.scenario-conversion__dialog {
+  width: min(920px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid #abc1d9;
+  border-radius: 14px;
+  background: #fff;
+  color: #16314f;
+}
+.scenario-conversion__dialog::backdrop { background: rgb(22 49 79 / 45%); }
 .scenario-conversion__plan {
   display: flex; gap: 12px; align-items: end; flex-wrap: wrap;
   margin-top: 14px !important; padding: 16px !important;

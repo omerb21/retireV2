@@ -25,6 +25,7 @@ export interface PlanCell {
   allocated: bigint;
   available: bigint | null;
   blocked: string | null;
+  draftActions: DraftDecisionInput["action"][];
 }
 
 export interface PlanRow { product: PensionProduct; cells: PlanCell[] }
@@ -61,9 +62,24 @@ export function buildPlanRows(products: PensionProduct[], decisions: ScenarioDra
         balance, allocated,
         available: balance == null || blocked ? null : balance - allocated,
         blocked,
+        // Product API supplies the existing canonical destination matrix. A
+        // planned commutation is a draft intent, not a destination permission.
+        draftActions: component ? [
+          ...(typeof component.allowed_destinations?.pension === "string" ? ["pension" as const] : []),
+          ...(typeof component.allowed_destinations?.capital === "string" ? ["capital_asset" as const] : []),
+          "capitalization_planned",
+        ] : [],
       };
     }),
   }));
+}
+
+/** A batch choice may never omit a selected source silently. */
+export function commonDraftActions(cells: readonly PlanCell[]): DraftDecisionInput["action"][] {
+  if (!cells.length || cells.some(cell => cell.blocked || !cell.componentId ||
+      cell.available === null || cell.available <= 0n)) return [];
+  const actions: DraftDecisionInput["action"][] = ["pension", "capital_asset", "capitalization_planned"];
+  return actions.filter(action => cells.every(cell => cell.draftActions.includes(action)));
 }
 
 /** Program and column selection must fail as a unit if even one positive balance
@@ -108,6 +124,9 @@ export function buildPlanDecisions(
     const cell = lookup.get(key);
     if (!cell || !cell.componentId || cell.blocked || cell.available === null || cell.available <= 0n) {
       throw Error("לפחות אחת מהיתרות שנבחרו אינה זמינה להקצאה. יש לטעון מחדש.");
+    }
+    if (!cell.draftActions.includes(action)) {
+      throw Error("הפעולה אינה זמינה לפי נתוני המקור לפחות לאחד מהרכיבים שנבחרו.");
     }
     const amount = exactSingle ?? cell.available;
     if (amount <= 0n || amount > cell.available || amount > 99999999999999999999n) {

@@ -18,7 +18,7 @@ const makeProduct = (id: string, amounts: Record<string, string>): PensionProduc
   reported_rewards_total: null, reported_severance_total: null,
   components: amounts, reconciliation: {}, updated_at: "",
   conversion_components: Object.entries(amounts).map(([code, balance]) => ({
-    component_id: id + "-" + code, component_code: code, balance, allowed_destinations: {},
+    component_id: id + "-" + code, component_code: code, balance, allowed_destinations: { pension: "taxable", capital: "exempt" },
   })),
 });
 const decision = (product: PensionProduct, code: string, amount: string,

@@ -73,9 +73,9 @@ function product(id = 1): PensionProduct {
     },
     conversion_components: [
       { component_id: "c1", component_code: "פיצויים_מעסיק_נוכחי",
-        balance: "100.00", allowed_destinations: {} },
+        balance: "100.00", allowed_destinations: { pension: "taxable", capital: "exempt" } },
       { component_id: "c2", component_code: "פיצויים_לאחר_התחשבנות",
-        balance: "50.00", allowed_destinations: {} },
+        balance: "50.00", allowed_destinations: { pension: "taxable", capital: "exempt" } },
     ],
     reconciliation: {
       rewards_component_sum: "0.00", severance_component_sum: "150.00",

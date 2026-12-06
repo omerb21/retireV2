@@ -17,7 +17,7 @@ const product = (id: string, name: string, balances: Record<string, string>): Pe
   reported_severance_total: "100.00", components: balances, updated_at: "",
   reconciliation: { product_discrepancy: "0.00" },
   conversion_components: Object.entries(balances).map(([code, balance]) => ({
-    component_id: `${id}:${code}`, component_code: code, balance, allowed_destinations: {},
+    component_id: `${id}:${code}`, component_code: code, balance, allowed_destinations: { pension: "taxable", capital: "exempt" },
   })),
 });
 const scenario: ScenarioDraft = {
@@ -33,7 +33,9 @@ it("reports unsaved amounts and dates until save or cancel, including a failed s
   const p = product("p1", "Program A", { [second]: "200.00" });
   render(<ScenarioConversionMatrix products={[p]} scenario={scenario} disabled={false}
     busy={false} onApply={onApply} onDirtyChange={onDirtyChange} />);
+  expect(screen.queryByRole("dialog", { name: "תכנון הקצאת כספים" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
+  expect(screen.getByRole("dialog", { name: "תכנון הקצאת כספים" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("סכום להמרה"), { target: { value: "42.50" } });
   fireEvent.change(screen.getByLabelText("תאריך ביצוע מתוכנן"), { target: { value: "03/02/2029" } });
   expect(onDirtyChange).toHaveBeenLastCalledWith(true);
@@ -150,6 +152,9 @@ it("allows cross-program multiple-cell planning without a whole-column button", 
   fireEvent.click(screen.getByRole("button", { name: "בחר רכיבים מרובים" }));
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program A` }));
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${PORTFOLIO_COMPONENT_COLUMNS[6][1]} בתוכנית Program B` }));
+  expect(screen.queryByRole("dialog", { name: "תכנון הקצאת כספים" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "פתח תכנון לרכיבים שנבחרו (2)" }));
+  expect(screen.getByRole("dialog", { name: "תכנון הקצאת כספים" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), { target: { value: "02/04/2030" } });
   fireEvent.click(screen.getByRole("button", { name: "שמור 2 המרות בחלופה" }));
   await waitFor(() => expect(onApply).toHaveBeenCalledOnce());
@@ -203,6 +208,9 @@ it("lets every component in a whole-column conversion use a different amount and
   fireEvent.click(screen.getByRole("button", { name: "בחר רכיבים מרובים" }));
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${label} בתוכנית Program A` }));
   fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${label} בתוכנית Program B` }));
+  expect(screen.queryByRole("dialog", { name: "תכנון הקצאת כספים" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "פתח תכנון לרכיבים שנבחרו (2)" }));
+  expect(screen.getByRole("dialog", { name: "תכנון הקצאת כספים" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("ברירת מחדל לתאריך ביצוע"), {
     target: { value: "01/01/2030" },
   });
@@ -218,4 +226,23 @@ it("lets every component in a whole-column conversion use a different amount and
     expect.objectContaining({ amount: "180.00", effective_date: "2030-01-01" }),
     expect.objectContaining({ amount: "40.50", effective_date: "2031-08-25" }),
   ]);
+});
+
+it("disables a destination unless it is available for every selected source", () => {
+  const p = product("p1", "Program A", { [second]: "200.00" });
+  const q = product("p2", "Program B", { [second]: "100.00" });
+  q.conversion_components![0].allowed_destinations = { pension: "taxable" };
+  const onApply = vi.fn();
+  render(<ScenarioConversionMatrix products={[p, q]} scenario={scenario} disabled={false}
+    busy={false} onApply={onApply} />);
+  const label = PORTFOLIO_COMPONENT_COLUMNS[6][1];
+  fireEvent.click(screen.getByRole("button", { name: "בחר רכיבים מרובים" }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${label} בתוכנית Program A` }));
+  fireEvent.click(screen.getByRole("button", { name: `בחר יתרת ${label} בתוכנית Program B` }));
+  fireEvent.click(screen.getByRole("button", { name: "פתח תכנון לרכיבים שנבחרו (2)" }));
+  const capital = screen.getByRole("option", { name: /הקצאה לנכס הוני/ }) as HTMLOptionElement;
+  expect(capital.disabled).toBe(true);
+  expect((screen.getByRole("option", { name: "לקצבה" }) as HTMLOptionElement).disabled).toBe(false);
+  expect((screen.getByRole("option", { name: /פיצול בין פעולות/ }) as HTMLOptionElement).disabled).toBe(true);
+  expect(onApply).not.toHaveBeenCalled();
 });

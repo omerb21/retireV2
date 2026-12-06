@@ -106,20 +106,26 @@ def test_b07_batched_import_response_on_pg16(pg16):
         assert result["products"] == [product_response(db, product) for product in products]
         assert all(len(item["source_history"]) == 1 for item in result["products"])
 
-        statements = []
-        connection = db.connection()
+    statements = []
+    counting = False
 
-        def record(conn, cursor, statement, parameters, context, executemany):
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if counting:
             statements.append(statement)
 
-        event.listen(connection, "before_cursor_execute", record)
-        try:
+    event.listen(scoped, "before_cursor_execute", record)
+    try:
+        with factory() as db:
+            products = [db.get(PensionProduct, item["product_id"]) for item in result["products"]]
+            counting = True
             assert import_product_responses(db, 7, products) == result["products"]
-        finally:
-            event.remove(connection, "before_cursor_execute", record)
-        assert len(statements) == 2
-        assert all(sql.lstrip().upper().startswith("SELECT") and "raw_content" not in sql for sql in statements)
+            counting = False
+    finally:
+        event.remove(scoped, "before_cursor_execute", record)
+    assert len(statements) == 2
+    assert all(sql.lstrip().upper().startswith("SELECT") and "raw_content" not in sql for sql in statements)
 
+    with factory.begin() as db:
         events = db.scalars(select(PensionProductAuditEvent).where(
             PensionProductAuditEvent.product_id.in_([p.product_id for p in products]),
         )).all()

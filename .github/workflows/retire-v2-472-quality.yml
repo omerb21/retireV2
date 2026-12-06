@@ -164,6 +164,10 @@ jobs:
           sleep 5
       - name: Chromium end-to-end with real APIs and synthetic clearinghouse file
         run: python scripts/workflow_472_browser_smoke.py
+      - name: Chromium supplementary data persistence on disposable PostgreSQL
+        env:
+          WORKSPACE_521_SCREENSHOTS: /tmp/workflow-472-screenshots
+        run: python scripts/workspace_521_browser_acceptance.py
       - if: always()
         name: Show local server diagnostics on failure
         run: |

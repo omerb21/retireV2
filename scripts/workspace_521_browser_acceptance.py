@@ -33,6 +33,14 @@ def archive_current_fact(page) -> None:
     expect(page.get_by_role("button", name="הסר מהרשומות הפעילות")).to_have_count(0)
 
 
+def records(page, client_id: int, route: str) -> list[dict]:
+    response = page.request.get(f"{BASE}/api/clients/{client_id}/{route}")
+    assert response.ok, f"LIST_FAILED {route} {response.status}"
+    data = response.json()
+    assert isinstance(data, list), f"UNEXPECTED_LIST {route}"
+    return data
+
+
 def main() -> None:
     wait_http(BASE + "/__retire_v2_test_identity")
     with sync_playwright() as playwright:
@@ -66,8 +74,15 @@ def main() -> None:
             page.get_by_role("button", name="שמור תיקון תעסוקה").click()
             page.reload(wait_until="networkidle")
             expect(page.get_by_text("מעסיק סינתטי 521", exact=True)).to_be_visible()
+            stored = [row for row in records(page, client_id, "employment-records")
+                      if row.get("employer_name") == "מעסיק סינתטי 521"]
+            assert len(stored) == 1 and stored[0].get("notes") == "עודכן בדפדפן", "EMPLOYMENT_EDIT_NOT_PERSISTED"
             page.get_by_role("button", name="הסר רשומת תעסוקה").click()
             expect(page.get_by_text("מעסיק סינתטי 521", exact=True)).to_have_count(0)
+            expect(page.get_by_text("טוען נתונים משלימים...", exact=True)).to_have_count(0)
+            page.reload(wait_until="networkidle")
+            assert not any(row.get("employer_name") == "מעסיק סינתטי 521"
+                           for row in records(page, client_id, "employment-records")), "EMPLOYMENT_REMOVAL_NOT_PERSISTED"
 
             # Grant is created only through a matching ended employment period.
             select_category(page, "1")
@@ -91,7 +106,9 @@ def main() -> None:
             expect(page.get_by_text(re.compile("125.00")).first).to_be_visible()
             page.get_by_role("button", name="הסר מענק").click()
             expect(page.get_by_role("button", name="הסר מענק")).to_have_count(0)
-            expect(page.get_by_role("status", name="טוען נתונים משלימים...")).to_have_count(0)
+            expect(page.get_by_text("טוען נתונים משלימים...", exact=True)).to_have_count(0)
+            page.reload(wait_until="networkidle")
+            assert not records(page, client_id, "grants"), "GRANT_REMOVAL_NOT_PERSISTED"
 
             # Actual capitalization: physical delete is the existing professional contract.
             select_category(page, "2")
@@ -108,6 +125,9 @@ def main() -> None:
             select_category(page, "2")
             expect(page.get_by_text("היוון סינתטי מעודכן", exact=True).first).to_be_visible()
             page.get_by_role("button", name="מחיקת היוון בפועל").click()
+            expect(page.get_by_text("לא נמצאו היוונים בפועל.", exact=False).first).to_be_visible()
+            page.reload(wait_until="networkidle")
+            select_category(page, "2")
             expect(page.get_by_text("לא נמצאו היוונים בפועל.", exact=False).first).to_be_visible()
 
             fact_cases = [
@@ -134,10 +154,17 @@ def main() -> None:
                 select_category(page, category)
                 expect(page.get_by_text(description + " מעודכן", exact=True)).to_be_visible()
                 archive_current_fact(page)
+                page.reload(wait_until="networkidle")
+                select_category(page, category)
+                route = {"3": "capital-assets", "4": "recurring-incomes", "5": "recurring-expenses"}[category]
+                assert not records(page, client_id, route + "?lifecycle_status=current"), f"ARCHIVE_NOT_PERSISTED {route}"
 
             shot(page, "10-six-supplementary-categories-crud.png")
             assert not errors, errors
             print("WORKSPACE_521_BROWSER_PASS", {"client_id": client_id, "categories": 6})
+        except Exception:
+            shot(page, "98-directive-521-failure.png")
+            raise
         finally:
             browser.close()
 

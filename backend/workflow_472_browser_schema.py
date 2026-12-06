@@ -1,9 +1,9 @@
 """Create only the existing workflow tables in an isolated CI database.
 
-Do not run Alembic or edit production schemas. The two foreign-key parent
-stubs are unused legacy relationships, required by a PostgreSQL-only smoke
-fixture because a legacy SQLite boolean constraint is not PostgreSQL DDL.
-These test-only stubs are never populated or used as product data.
+Do not run Alembic or edit production schemas. The M02 foreign-key parent
+is a disposable legacy stub because a legacy SQLite boolean constraint is
+not PostgreSQL DDL. Conversion reversal dependencies use the real models
+so the canonical capital-asset guard remains enabled during the smoke test.
 """
 import os
 
@@ -18,6 +18,7 @@ required = (
     "pension_product_source_links", "pension_product_audit_events",
     "employment_records", "grants", "actual_capitalizations",
     "capital_asset", "recurring_income", "recurring_expense",
+    "canonical_conversion_reversals",
     "retirement_timing_work_intention", "planner_assumption", "missing_data_items",
     "planning_input_decisions", "pension_income_resolutions",
     "scenario_drafts", "scenario_draft_decisions", "scenario_draft_revisions",
@@ -37,8 +38,8 @@ required = (
 missing = [name for name in required if name not in tables]
 assert not missing, "Missing required canonical tables: " + repr(missing)
 # Extend only to transitive foreign-key parents of selected canonical models.
-# Keep the two unused legacy references as explicit disposable fixture stubs.
-stubs = {"m02_intake_records", "canonical_conversions"}
+# Keep the unused M02 legacy reference as an explicit disposable stub.
+stubs = {"m02_intake_records"}
 needed = set(required)
 while True:
     parents = {
@@ -55,6 +56,5 @@ with engine.begin() as conn:
     assert int(conn.scalar(text("SHOW server_version_num"))) // 10000 == 16
     # Do not create the legacy M02 SQLite-specific model in a PG16 smoke test.
     conn.execute(text("CREATE TABLE m02_intake_records (intake_id VARCHAR(64) PRIMARY KEY)"))
-    conn.execute(text("CREATE TABLE canonical_conversions (conversion_id VARCHAR(64) PRIMARY KEY)"))
     Base.metadata.create_all(conn, tables=[tables[name] for name in sorted(needed)], checkfirst=True)
 print("WORKFLOW_DISPOSABLE_PG16_SCHEMA_READY", sorted(required))

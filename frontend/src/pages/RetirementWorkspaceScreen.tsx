@@ -53,14 +53,6 @@ function uniqueProductSelection(items: Selection[]): string | null {
     ? items[0].productId : null;
 }
 
-function productMappingUncertain(product: PensionProduct): boolean {
-  return product.source_history?.some(source => source.diagnostics.some(diagnostic =>
-    diagnostic.code === "unmapped_layer" || diagnostic.code === "unmapped_product_type"
-    || diagnostic.code === "unmapped_fallback_role"
-    || (diagnostic.unresolved === true && diagnostic.state === "SOURCE_PRESENT_NONZERO_UNMAPPED"),
-  )) ?? false;
-}
-
 function mappingWarnings(product: PensionProduct): string[] {
   const labels: Record<string, string> = {
     unmapped_layer: "שכבת יתרה במקור לא מופתה לרכיב מקצועי",
@@ -68,15 +60,9 @@ function mappingWarnings(product: PensionProduct): string[] {
     unmapped_fallback_role: "תפקיד הרכיב החלופי במקור אינו ממופה",
   };
   return [...new Set((product.source_history ?? []).flatMap(source => source.diagnostics)
-    .filter(diagnostic => diagnostic.unresolved === true
+    .filter(diagnostic => Object.prototype.hasOwnProperty.call(labels, diagnostic.code) || diagnostic.unresolved === true
       || diagnostic.state === "SOURCE_PRESENT_NONZERO_UNMAPPED")
-    .map(diagnostic => labels[diagnostic.code] ?? "יתרה במקור טרם מופתה לרכיב מקצועי"))];
-}
-
-function componentBalance(product: PensionProduct): { value: string | null; state: "verified" | "unverified" | "missing" } {
-  const value = product.reconciliation.product_component_sum;
-  if (value == null || value === "") return { value: null, state: "missing" };
-  return { value, state: productMappingUncertain(product) ? "unverified" : "verified" };
+    .map(diagnostic => Object.prototype.hasOwnProperty.call(labels, diagnostic.code) ? labels[diagnostic.code] : "יתרה במקור טרם מופתה לרכיב מקצועי"))];
 }
 
 const WORKSPACE_STEPS: readonly Step[] = ["client", "portfolio", "supplement", "scenario", "results"];
@@ -775,13 +761,15 @@ export function RetirementWorkspaceScreen() {
                 <td>{product.product_type || "לא נמסר"}</td>
                 <td>{product.historical_employers.length ? product.historical_employers.join(", ") : "לא נמסר"}</td>
                 {(() => {
-                  const balance = componentBalance(product);
+                  const value = product.reconciliation.product_component_sum;
+                  const missing = value == null || value === "";
                   const warnings = mappingWarnings(product);
-                  return <td className={`professional-workspace__balance is-${balance.state}`}>
-                    <bdi>{money(balance.value)}</bdi>
-                    <small>{balance.state === "verified" ? "סכום רכיבי הכספים"
-                      : balance.state === "unverified" ? "טרם אומתה — קיימת אי־ודאות בסיווג"
-                      : "נתון חסר — אין להציג כאפס"}</small>
+                  const state = missing ? "missing" : warnings.length ? "unverified" : "component-sum";
+                  return <td className={`professional-workspace__balance is-${state}`}>
+                    <bdi>{money(value)}</bdi>
+                    <small>{missing ? "נתון חסר — אין להציג כאפס"
+                      : warnings.length ? "סכום רכיבי הכספים, קיימת אי־ודאות במיפוי"
+                      : "סכום רכיבי הכספים בלבד, לא יתרה מאומתת"}</small>
                     {warnings.length > 0 && <ul aria-label="התרעות מיפוי למוצר">
                       {warnings.map(warning => <li key={warning}>{warning}</li>)}
                     </ul>}

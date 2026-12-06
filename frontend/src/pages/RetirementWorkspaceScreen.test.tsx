@@ -118,7 +118,7 @@ beforeEach(() => {
 
 describe("סביבת העבודה המקצועית החדשה", () => {
 
-  it("shows the authoritative component balance and keeps reported balance and gap at the end", async () => {
+  it("shows the component sum without presenting it as a verified balance and keeps reported balance and gap at the end", async () => {
     vi.mocked(listPensionProducts).mockResolvedValue([{ ...product(), start_date: "2010-03-04",
       historical_employers: ["מעסיק היסטורי"], reported_product_total: "175.00" }]);
     open();
@@ -126,7 +126,7 @@ describe("סביבת העבודה המקצועית החדשה", () => {
     const headers = within(ledger).getAllByRole("columnheader").map(node => node.textContent);
     expect(headers.slice(0, 6)).toEqual(["תוכנית / פוליסה", "גוף מנהל", "תאריך התחלה", "סוג מוצר", "מעסיקים היסטוריים", "יתרה"]);
     expect(headers.slice(-2)).toEqual(["יתרה מדווחת", "פער"]);
-    expect(within(ledger).getByText("סכום רכיבי הכספים")).toBeInTheDocument();
+    expect(within(ledger).getByText("סכום רכיבי הכספים בלבד, לא יתרה מאומתת")).toBeInTheDocument();
     expect(within(ledger).getByText("04/03/2010")).toBeInTheDocument();
     expect(within(ledger).getByText("מעסיק היסטורי")).toBeInTheDocument();
   });
@@ -137,8 +137,20 @@ describe("סביבת העבודה המקצועית החדשה", () => {
       diagnostics: [{ code: "unmapped_layer", unresolved: true, value: "25.00" }],
     }] }]);
     open();
-    expect(await screen.findByText("טרם אומתה — קיימת אי־ודאות בסיווג")).toBeInTheDocument();
+    expect(await screen.findByText("סכום רכיבי הכספים, קיימת אי־ודאות במיפוי")).toBeInTheDocument();
     expect(screen.getByText("שכבת יתרה במקור לא מופתה לרכיב מקצועי")).toBeInTheDocument();
+  });
+
+  it("shows unresolved mapping even when the reported balance matches the component sum", async () => {
+    vi.mocked(listPensionProducts).mockResolvedValue([{ ...product(), source_history: [{
+      checksum: "x", filename: "synthetic.xml", statement_date: "2026-09-30",
+      diagnostics: [{ code: "unclassified_source", unresolved: true, value: "25.00" }],
+    }] }]);
+    open();
+    const ledger = await screen.findByRole("region", { name: "טבלת רכיבים נגללת" });
+    expect(within(ledger).getByText("סכום רכיבי הכספים, קיימת אי־ודאות במיפוי")).toBeInTheDocument();
+    expect(within(ledger).getByText("יתרה במקור טרם מופתה לרכיב מקצועי")).toBeInTheDocument();
+    expect(within(ledger).getByText("ללא פער כספי")).toBeInTheDocument();
   });
 
   it("removes employment and grants only through their existing guarded endpoints", async () => {

@@ -146,3 +146,94 @@ def test_b07_batched_import_response_on_pg16(pg16):
         assert all(row.action == "import" and row.version == 1 and row.client_id == 7 for row in events)
         replay = import_source_batch(db, 7, files, "synthetic-test")["products"]
         assert {p["product_id"]: p for p in replay} == {p["product_id"]: p for p in result["products"]}
+
+
+@pytest.fixture
+def pg16_import_factory(pg16):
+    from sqlalchemy import text
+    from app.models.pension_product import PensionProductAuditEvent, PensionProductSourceLink
+
+    factory, scoped = pg16
+    schema = scoped.get_execution_options()["schema_translate_map"][None]
+    with scoped.begin() as connection:
+        connection.execute(text(f'CREATE TABLE "{schema}".m02_intake_records (intake_id VARCHAR(64) PRIMARY KEY)'))
+        PensionProductSourceLink.__table__.create(connection, checkfirst=True)
+        PensionProductAuditEvent.__table__.create(connection, checkfirst=True)
+    return factory
+
+
+def test_b07_pg16_rollback_after_source_links_flush(pg16_import_factory):
+    """A failure after writes must leave all four canonical tables unchanged."""
+    from sqlalchemy import event, func
+    from app.models.pension_product import PensionProductAuditEvent, PensionProductSourceLink
+    from app.services.pension_product_import_service import import_source_batch
+    from tests.test_recovery_pension_products import source
+
+    factory = pg16_import_factory
+    files = [(f"{account}.xml", source(account=account)) for account in ("B07-R-A", "B07-R-B")]
+    models = (PensionProduct, PensionProductComponent, PensionProductAuditEvent, PensionProductSourceLink)
+
+    def counts(db):
+        return tuple(db.scalar(select(func.count()).select_from(model)) for model in models)
+
+    with factory() as db:
+        before = counts(db)
+
+    def interrupt_after_flush(db, _context):
+        if any(isinstance(row, PensionProductSourceLink) for row in db.new):
+            assert counts(db) == tuple(a + b for a, b in zip(before, (2, 22, 2, 2), strict=True))
+            raise RuntimeError("synthetic interruption after canonical writes")
+
+    with factory() as db:
+        assert db.get_bind().dialect.name == "postgresql"
+        event.listen(db, "after_flush", interrupt_after_flush)
+        with pytest.raises(RuntimeError, match="synthetic interruption after canonical writes"):
+            with db.begin():
+                import_source_batch(db, 7, files, "synthetic-test")
+
+    with factory.begin() as db:
+        assert counts(db) == before
+        assert import_source_batch(db, 7, files, "synthetic-test")["product_count"] == 2
+    with factory() as db:
+        assert counts(db) == tuple(a + b for a, b in zip(before, (2, 22, 2, 2), strict=True))
+
+
+def test_b07_pg16_mixed_batch_versions_sources_and_audit(pg16_import_factory):
+    """Update one product and create another within a single real transaction."""
+    from app.models.pension_product import COMPONENT_CODES, PensionProductAuditEvent, PensionProductSourceLink
+    from app.services.pension_product_import_service import import_source_batch
+    from app.services.pension_product_service import product_response
+    from tests.test_recovery_pension_products import layer, source
+
+    factory = pg16_import_factory
+    first = source(account="B07-M-A")
+    updated = source(account="B07-M-A", statement="20260902", layers=layer("2", "1", "17.00"))
+    new = source(account="B07-M-B")
+    with factory.begin() as db:
+        pid = import_source_batch(db, 7, [("first.xml", first)], "synthetic-test")["products"][0]["product_id"]
+    files = [("updated.xml", updated), ("new.xml", new)]
+    with factory.begin() as db:
+        result = import_source_batch(db, 7, files, "synthetic-test")["products"]
+
+    with factory() as db:
+        by_account = {item["account_reference"]: item for item in result}
+        older, added = by_account["B07-M-A"], by_account["B07-M-B"]
+        assert older["product_id"] == pid and older["version"] == 2 and added["version"] == 1
+        assert older["components"][COMPONENT_CODES[5]] == "17.00"
+        assert result == [product_response(db, db.get(PensionProduct, item["product_id"])) for item in result]
+        ids = [item["product_id"] for item in result]
+        audit = {(event.product_id, event.version, event.action): event.snapshot for event in db.scalars(
+            select(PensionProductAuditEvent).where(PensionProductAuditEvent.product_id.in_(ids))
+        )}
+        new_id = added["product_id"]
+        assert set(audit) == {(pid, 1, "import"), (pid, 2, "save"), (new_id, 1, "import")}
+        assert audit[(new_id, 1, "import")] == {**added, "source_history": []}
+        assert audit[(pid, 2, "save")] == {
+            **older, "source_history": [entry for entry in older["source_history"] if entry["filename"] == "first.xml"],
+        }
+        assert {row.filename: row.raw_content for row in db.scalars(select(PensionProductSourceLink).where(
+            PensionProductSourceLink.client_id == 7, PensionProductSourceLink.product_id.in_(ids),
+        ))} == {"first.xml": first, "updated.xml": updated, "new.xml": new}
+    with factory.begin() as db:
+        replay = import_source_batch(db, 7, files, "synthetic-test")["products"]
+        assert {item["product_id"]: item for item in replay} == {item["product_id"]: item for item in result}

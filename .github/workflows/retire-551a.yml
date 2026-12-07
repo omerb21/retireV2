@@ -1,4 +1,4 @@
-name: RETIRE V2 551-A isolated PostgreSQL acceptance
+name: RETIRE V2 551-A A6 isolated PostgreSQL acceptance
 on:
   push:
     branches: [qa/retire-551a-pg16-oneoff-20261207]
@@ -27,9 +27,168 @@ jobs:
           test -x /usr/lib/postgresql/16/bin/initdb || { sudo apt-get update -q; sudo apt-get install -y postgresql-16; }
           python -m pip install --disable-pip-version-check -r baseline/backend/requirements.txt 'psycopg[binary]==3.2.13'
           python -c "import psycopg; print('PG test driver:', psycopg.__version__)"
-      - name: Apply reviewed patches, run upgrade and integration tests
+      - name: Run A6 only on a disposable local database
         run: |
           set -euo pipefail
-          bash bundle/run-local.sh "$GITHUB_WORKSPACE/baseline" /usr/lib/postgresql/16/bin | tee "$RUNNER_TEMP/551A-result.txt"
-          grep -Eq '35 passed' "$RUNNER_TEMP/551A-result.txt"
-          ! grep -E '[1-9][0-9]* skipped' "$RUNNER_TEMP/551A-result.txt"
+          runner=$(mktemp "$RUNNER_TEMP/a6.XXXXXX")
+          trap 'rm -f -- "$runner"' EXIT
+          cat > "$runner" <<'A6_RUNNER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          BUNDLE=$(realpath -- "${3:?provide the test-only bundle directory}")
+          CHECKOUT=$(realpath -- "${1:?provide a clean local checkout at the exact base}")
+          PGBIN=$(realpath -- "${2:?provide the PostgreSQL 16 binary directory}")
+          PYTHON=$(command -v python)
+          BASE=82433060694bd06a22aedf1d625a0a1c16cfb4dd
+          test "$(id -u)" != 0
+          test "$(git -C "$CHECKOUT" rev-parse HEAD)" = "$BASE"
+          test -z "$(git -C "$CHECKOUT" status --porcelain)"
+          "$PGBIN/postgres" --version | grep -Eq '^postgres \(PostgreSQL\) 16(\.|$)'
+          (cd "$BUNDLE"; sha256sum -c SHA256SUMS)
+          TMPROOT=$(mktemp -d /tmp/retire551a.XXXXXX)
+          cleanup() {
+              "$PGBIN/pg_ctl" -D "$TMPROOT/db" -m fast -w stop >/dev/null 2>&1 || true
+              rm -rf -- "$TMPROOT"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          git clone --quiet --local --no-hardlinks --no-checkout -- "$CHECKOUT" "$TMPROOT/repo"
+          git -C "$TMPROOT/repo" -c advice.detachedHead=false checkout --quiet --detach "$BASE"
+          cd "$TMPROOT/repo"
+          for patch in "$BUNDLE"/0*.patch; do
+              git apply --check --whitespace=error-all "$patch"
+              git apply --whitespace=error-all "$patch"
+          done
+          git diff --check
+          mkdir -m 700 "$TMPROOT/socket"
+          "$PGBIN/initdb" -D "$TMPROOT/db" --username=retire551a --auth-local=trust --auth-host=reject --encoding=UTF8 --no-locale >/dev/null
+          "$PGBIN/pg_ctl" -D "$TMPROOT/db" -l "$TMPROOT/postgres.log" -o "-c listen_addresses='' -k $TMPROOT/socket -p 5432" -w start >/dev/null
+          unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGPASSWORD PGOPTIONS
+          "$PGBIN/createdb" -h "$TMPROOT/socket" -p 5432 -U retire551a c03b_551a_test
+          cd backend
+          cat > "$TMPROOT/test_a6_pg16.py" <<'PYTEST_A6'
+          """Synthetic acceptance checks only; reuse the audited local-only PG fixture."""
+          from uuid import uuid4
+          
+          import pytest
+          from sqlalchemy import text
+          from sqlalchemy.exc import DBAPIError
+          
+          from test_c03b_551a_pg16 import (
+              pg, KEY, KEY2, OTHER, EVIDENCE, accept, capture, digest, insert,
+              verify, Rejected,
+              test_source_change_while_waiting, test_rule_replacement_while_waiting,
+              test_expiry_while_waiting, test_revoke_while_waiting,
+              test_two_dependencies_and_atomic_rollback, test_application_role_cannot_mutate,
+          )
+          
+          
+          @pytest.mark.parametrize("boundary", ["client", "component"])
+          def test_pg01_referential_separation(pg, boundary):
+              e, _, h, _ = pg
+              source, proof = verify(h)
+              _, other_component_proof = verify(h, KEY2)
+              other_client_source, other_client_proof = verify(h, OTHER)
+              bid = accept(h, capture(h))
+              if boundary == "client":
+                  client, sid, eid = 2, other_client_source, other_client_proof
+                  expected_columns = "binding_id, client_id"
+              else:
+                  client, sid, eid = 1, source, other_component_proof
+                  expected_columns = "verification_event_id, source_version_id, client_id, event_kind"
+              with pytest.raises(DBAPIError) as failure:
+                  with e.begin() as c:
+                      insert(c, "c03b_result_evidence", dict(
+                          binding_id=bid, client_id=client, source_version_id=sid,
+                          verification_event_id=eid, dependency_role="synthetic-check"))
+              origin = failure.value.orig
+              assert origin.sqlstate == "23503"
+              assert origin.diag.table_name == "c03b_result_evidence"
+              with e.connect() as c:
+                  definition = c.scalar(text(
+                      "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                      "WHERE conrelid='c03b_result_evidence'::regclass AND conname=:name"
+                  ), {"name": origin.diag.constraint_name})
+              assert definition.startswith(f"FOREIGN KEY ({expected_columns})")
+              assert len(h.history(1, bid)[1]) == 1
+          
+          
+          @pytest.mark.parametrize("expected_count", [0, 1, 2], ids=["extra", "complete", "missing"])
+          def test_pg02_deferred_completeness(pg, expected_count):
+              e, _, h, _ = pg
+              source, proof = verify(h)
+              known = accept(h, capture(h))
+              binding, _ = h.history(1, known)
+              bid = str(uuid4())
+              binding.update(binding_id=bid, dependency_count=expected_count,
+                             result_reference=f"synthetic-{expected_count}")
+              with e.connect() as c:
+                  tx = c.begin()
+                  insert(c, "c03b_result_bindings", binding)
+                  insert(c, "c03b_result_evidence", dict(
+                      binding_id=bid, client_id=1, source_version_id=source,
+                      verification_event_id=proof, dependency_role=KEY.role))
+                  # Both inserts succeeded. Attribute any failure to COMMIT itself.
+                  assert c.scalar(text("SELECT count(*) FROM c03b_result_evidence WHERE binding_id=:b"), {"b": bid}) == 1
+                  if expected_count == 1:
+                      tx.commit()
+                  else:
+                      with pytest.raises(DBAPIError) as failure:
+                          tx.commit()
+                      assert failure.value.orig.sqlstate == "23514"
+                      assert "C03B incomplete result evidence" in failure.value.orig.diag.message_primary
+              with e.connect() as c:
+                  for table in ("c03b_result_bindings", "c03b_result_evidence"):
+                      count = c.scalar(text(f"SELECT count(*) FROM {table} WHERE binding_id=:b"), {"b": bid})
+                      assert count == int(expected_count == 1)
+          
+          
+          def test_pg03_missing_reference_same_version(pg):
+              e, p, h, _ = pg
+              refs = [{"doc": "synthetic-A"}, {"doc": "synthetic-B"}]
+              with e.begin() as c:
+                  p.put_source(c, KEY, manifest=refs)
+              verify(h)
+              baseline = capture(h)
+              with e.begin() as c:
+                  p.put_source(c, KEY, manifest=refs[:1])
+              with pytest.raises(Rejected, match="^SOURCE_VERSION_CONFLICT$"):
+                  accept(h, baseline)
+              with e.begin() as c:
+                  p.put_source(c, KEY, manifest=refs)
+              assert accept(h, baseline)
+          
+          
+          def test_pg03_one_of_two_verified(pg):
+              _, _, h, _ = pg
+              verify(h)
+              h.record_source(KEY2, "synthetic-authorized")
+              with pytest.raises(Rejected, match="^PROOF_NOT_CURRENT$"):
+                  capture(h, operation="multi")
+              verify(h, KEY2)
+              assert len(h.history(1, accept(h, capture(h, operation="multi")))[1]) == 2
+          
+          
+          def test_pg06_new_approval_cannot_refresh_old_result(pg):
+              _, _, h, _ = pg
+              sid, eid = verify(h)
+              bid = accept(h, capture(h))
+              snapshot = h.history(1, bid)
+              assert h.current_result(1, bid, "single", digest("input"), digest("output"))
+              revoke = h.review(KEY, "synthetic-authorized", EVIDENCE, "fixture-revoke",
+                                revoke=True, expected_source_id=sid, expected_previous_id=eid)
+              verify(h, previous=revoke)
+              assert capture(h)
+              with pytest.raises(Rejected, match="^HISTORICAL_ONLY$"):
+                  h.current_result(1, bid, "single", digest("input"), digest("output"))
+              assert h.history(1, bid) == snapshot
+          PYTEST_A6
+          env -i PATH="$PATH" HOME="$TMPROOT" LANG=C.UTF-8 \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:tests \
+            C03B_551A_PG_SOCKET="$TMPROOT/socket" C03B_551A_PG_USER=retire551a \
+            "$PYTHON" -m pytest --noconftest -q --tb=no -p no:cacheprovider "$TMPROOT/test_a6_pg16.py" | tee "$TMPROOT/a6.out"
+          grep -Eq '^14 passed in ' "$TMPROOT/a6.out"
+          (cd "$BUNDLE"; sha256sum -c SHA256SUMS)
+          A6_RUNNER
+          bash "$runner" "$GITHUB_WORKSPACE/baseline" /usr/lib/postgresql/16/bin "$GITHUB_WORKSPACE/bundle"

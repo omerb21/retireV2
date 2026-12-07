@@ -1,0 +1,55 @@
+--- a/backend/app/services/pension_product_import_service.py
++++ b/backend/app/services/pension_product_import_service.py
+@@ -355,7 +355,16 @@
+                  current, "./NesilutTag/YITRAT-PITZUIM")
+         for family, scope in scopes:
+             selector = "./YITRAT-PITZUIM"
+-            for element in scope.findall(selector) or [None]:
++            occurrences = scope.findall(selector)
++            if len(occurrences) > 1:
++                diagnostics.append({
++                    "code": "severance_source_ambiguity",
++                    "reason": "repeated_reported_severance_same_parent",
++                    "component": None,
++                    "paths": [path(element) for element in occurrences],
++                    "unresolved": True,
++                })
++            for element in occurrences or [None]:
+                 entry = fact(element, "YITRAT-PITZUIM", None, "reported_severance_total", scope, selector)
+                 if element is not None:
+                     total_paths[family].append(entry["path"])
+--- a/backend/tests/test_c03b_source_evidence.py
++++ b/backend/tests/test_c03b_source_evidence.py
+@@ -171,3 +171,32 @@
+         retry = import_source_batch(db, 1, [("synthetic.xml", raw)], "test")
+         assert retry["products"][0]["source_history"] == product["source_history"]
+         assert retry["products"][0]["reconciliation"] == product["reconciliation"]
++
++
++@pytest.mark.parametrize("nested", [False, True])
++def test_repeated_total_same_parent_zero_gap(nested):
++    totals = tag(TOTAL, 50) + tag(TOTAL, 50)
++    scope = PREFIX
++    if nested:
++        totals = "<NesilutTag>" + totals + "</NesilutTag>"
++        scope += "/NesilutTag[1]"
++    account, facts, warnings, control = parsed(xml(tag(CURRENT_REDEMPTION, 50), totals))
++    assert account["metadata"]["reported_severance_total"] == Decimal(50)
++    assert control["severance_discrepancy"] == 0
++    assert warnings == [{
++        "code": "severance_source_ambiguity",
++        "reason": "repeated_reported_severance_same_parent",
++        "component": None, "paths": [f"{scope}/{TOTAL}[1]", f"{scope}/{TOTAL}[2]"],
++        "unresolved": True,
++    }]
++
++
++@pytest.mark.parametrize("nested", [False, True])
++def test_conflicting_repeated_total_same_parent_still_rejected(nested):
++    from app.services.pension_product_service import PensionProductError
++    totals = tag(TOTAL, 50) + tag(TOTAL, 70)
++    if nested:
++        totals = "<NesilutTag>" + totals + "</NesilutTag>"
++    with pytest.raises(PensionProductError) as failure:
++        parsed(xml(tag(CURRENT_REDEMPTION, 50), totals))
++    assert failure.value.code == "AMBIGUOUS_SOURCE_FACT"

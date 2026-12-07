@@ -1,0 +1,409 @@
+diff --git a/backend/app/services/c03b_eligibility_prototype.py b/backend/app/services/c03b_eligibility_prototype.py
+new file mode 100644
+--- /dev/null
++++ b/backend/app/services/c03b_eligibility_prototype.py
+@@ -0,0 +1,168 @@
++"""ISOLATED prototype, no API, persistence, financial rule or production wiring.
++
++The future trusted server adapter must classify scope and derive complete
++manifests from server-owned facts, not accept them from an API payload.
++The injected provider must resolve current source, rule authority and evidence
++atomically in the same consistency boundary as the eventual financial use.
++This module cannot establish that authority by itself.
++"""
++from dataclasses import dataclass
++from datetime import datetime
++from enum import Enum
++from typing import Protocol
++import re
++
++
++class Scope(Enum):
++    INDEPENDENT = "independent"
++    C03B = "c03b"
++    UNKNOWN = "unknown"
++
++
++class Review(Enum):
++    UNREVIEWED = "unreviewed"
++    UNRESOLVED = "unresolved"
++    VERIFIED = "verified"
++
++
++@dataclass(frozen=True)
++class Binding:
++    client_id: int
++    product_id: str
++    component_id: str
++    active_source_id: str
++    data_version: int
++    balance_fingerprint: str
++
++
++@dataclass(frozen=True)
++class Rule:
++    rule_id: str
++    version: str
++
++
++@dataclass(frozen=True)
++class Proof:
++    binding: Binding
++    rule: Rule
++    evidence_id: str
++    valid_from: datetime
++    valid_until: datetime
++    revoked: bool = False
++
++
++@dataclass(frozen=True)
++class ActiveReview:
++    binding: Binding
++    state: Review
++    approved_rule: Rule | None
++    proof: Proof | None
++
++
++class EvidenceProvider(Protocol):
++    def __call__(self, client_id: int, product_id: str, component_id: str) -> ActiveReview | None: ...
++
++
++@dataclass(frozen=True)
++class RecordedUse:
++    """Provenance captured at calculation time, not inferred on later reads."""
++    evidence_id: str
++    rule: Rule
++    used_at: datetime
++
++
++@dataclass(frozen=True)
++class Dependency:
++    binding: Binding
++    recorded_use: RecordedUse | None = None
++
++
++@dataclass(frozen=True)
++class Manifest:
++    client_id: int
++    scope: Scope
++    complete: bool
++    dependencies: tuple[Dependency, ...] = ()
++    saved_result: bool = False
++
++
++@dataclass(frozen=True)
++class Decision:
++    allowed: bool
++    reason: str
++
++
++def _text(value):
++    return isinstance(value, str) and bool(value.strip())
++
++
++def _aware(value):
++    return isinstance(value, datetime) and value.utcoffset() is not None
++
++
++def _valid_binding(binding):
++    return (isinstance(binding, Binding) and type(binding.client_id) is int and binding.client_id > 0
++            and type(binding.data_version) is int and binding.data_version > 0
++            and all(_text(v) for v in (binding.product_id, binding.component_id, binding.active_source_id))
++            and isinstance(binding.balance_fingerprint, str)
++            and re.fullmatch(r"[0-9a-f]{64}", binding.balance_fingerprint) is not None)
++
++
++def assess(manifest: Manifest, provider: EvidenceProvider, *, now: datetime) -> Decision:
++    """Fail closed for affected or unknown scope; independent operations pass.
++
++    No discrepancy, absence of warning, manual edit or replay can grant proof.
++    Saved results require the actual recorded evidence and rule at computation,
++    plus revalidation against current authority. Historical display is outside
++    this gate; it is not permission to use an old result professionally.
++    """
++    def deny(reason):
++        return Decision(False, reason)
++
++    if (not isinstance(manifest, Manifest) or manifest.complete is not True
++            or type(manifest.client_id) is not int or manifest.client_id <= 0
++            or not isinstance(manifest.dependencies, tuple)
++            or type(manifest.saved_result) is not bool):
++        return deny("INCOMPLETE_MANIFEST")
++    if manifest.scope is Scope.INDEPENDENT:
++        return Decision(True, "INDEPENDENT") if not manifest.dependencies else deny("SCOPE_CONFLICT")
++    if manifest.scope is not Scope.C03B or not manifest.dependencies:
++        return deny("UNKNOWN_SCOPE_OR_DEPENDENCIES")
++    if not _aware(now):
++        return deny("INVALID_CLOCK")
++    for dependency in manifest.dependencies:
++        try:
++            if not isinstance(dependency, Dependency):
++                return deny("INVALID_DEPENDENCY")
++            binding = dependency.binding
++            if not _valid_binding(binding) or binding.client_id != manifest.client_id:
++                return deny("INVALID_DEPENDENCY")
++            review = provider(binding.client_id, binding.product_id, binding.component_id)
++            if review is None:
++                return deny("NO_EVIDENCE")
++            if not isinstance(review, ActiveReview) or review.binding != binding:
++                return deny("STALE_OR_MISMATCHED_SOURCE")
++            if review.state is Review.UNRESOLVED:
++                return deny("UNRESOLVED_AMBIGUITY")
++            if review.state is not Review.VERIFIED:
++                return deny("NOT_VERIFIED")
++            proof, rule = review.proof, review.approved_rule
++            if not isinstance(rule, Rule) or not _text(rule.rule_id) or not _text(rule.version):
++                return deny("NO_APPROVED_RULE")
++            if not isinstance(proof, Proof) or not _text(proof.evidence_id):
++                return deny("NO_POSITIVE_PROOF")
++            if proof.binding != binding or proof.rule != rule:
++                return deny("PROOF_MISMATCH")
++            if (proof.revoked is not False or not _aware(proof.valid_from) or not _aware(proof.valid_until)
++                    or not proof.valid_from <= now < proof.valid_until):
++                return deny("PROOF_NOT_CURRENT")
++            if manifest.saved_result:
++                used = dependency.recorded_use
++                if (not isinstance(used, RecordedUse) or used.evidence_id != proof.evidence_id
++                        or used.rule != rule or not _aware(used.used_at)
++                        or not proof.valid_from <= used.used_at <= now):
++                    return deny("SAVED_RESULT_REQUIRES_REVALIDATION")
++        except Exception:
++            # Provider unavailable, malformed or unable to establish authority.
++            return deny("EVIDENCE_PROVIDER_FAILURE")
++    return Decision(True, "VERIFIED_ALL_DEPENDENCIES")
+diff --git a/backend/app/services/c03b_import_response.py b/backend/app/services/c03b_import_response.py
+new file mode 100644
+--- /dev/null
++++ b/backend/app/services/c03b_import_response.py
+@@ -0,0 +1,29 @@
++"""Response-only projection. Never modify source links, audit or parser facts."""
++
++_DETAIL_CODES = frozenset({"source_xml_fact", "severance_source_ambiguity"})
++
++
++def compact_batch_diagnostics(products, diagnostics):
++    """Omit new C-03B details only when an identical copy is in this response.
++
++    Match account identity AND checksum, not filename or monetary value.
++    A replay of an old import can have new parser facts absent from persisted
++    history; keep those facts in the batch diagnostics in that case.
++    All legacy diagnostics, ordering and envelope fields remain unchanged.
++    """
++    history = {}
++    for product in products:
++        for source in product.get("source_history", []):
++            key = (product["source_identity"], source["checksum"])
++            detail = [d for d in source["diagnostics"] if d.get("code") in _DETAIL_CODES]
++            history.setdefault(key, []).append(detail)
++    result = []
++    for entry in diagnostics:
++        items = entry["diagnostics"]
++        detail = [d for d in items if d.get("code") in _DETAIL_CODES]
++        key = (entry["source_identity"], entry["checksum"])
++        if detail and detail in history.get(key, []):
++            result.append({**entry, "diagnostics": [d for d in items if d.get("code") not in _DETAIL_CODES]})
++        else:
++            result.append(entry)
++    return result
+diff --git a/backend/app/services/pension_product_import_service.py b/backend/app/services/pension_product_import_service.py
+--- a/backend/app/services/pension_product_import_service.py
++++ b/backend/app/services/pension_product_import_service.py
+@@ -760,8 +760,10 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
+         or_(PensionProductSourceLink.checksum.in_(checksums), PensionProductSourceLink.batch_identity == batch_identity),
+     )))
+     def response(products):
++        from app.services.c03b_import_response import compact_batch_diagnostics
++        serialized = import_product_responses(db, client_id, products)
+         return {"batch_identity": batch_identity, "file_count": len(files), "product_count": len(products),
+-                "products": import_product_responses(db, client_id, products), "diagnostics": diagnostics,
++                "products": serialized, "diagnostics": compact_batch_diagnostics(serialized, diagnostics),
+                 "timings_ms": {**timings, "database_phase_ms": round(
+                     (perf_counter() - persistence_started) * 1000, 2)}}
+     if previous:
+diff --git a/backend/tests/test_c03b_540_isolated.py b/backend/tests/test_c03b_540_isolated.py
+new file mode 100644
+--- /dev/null
++++ b/backend/tests/test_c03b_540_isolated.py
+@@ -0,0 +1,157 @@
++"""Synthetic-only unit tests. No application startup, database or provider I/O."""
++from copy import deepcopy
++from dataclasses import replace
++from datetime import datetime, timedelta, timezone
++import hashlib
++import json
++
++import pytest
++
++from app.services.c03b_import_response import compact_batch_diagnostics
++from app.services.c03b_eligibility_prototype import (
++    ActiveReview, Binding, Dependency, Manifest, Proof, RecordedUse, Review, Rule, Scope, assess,
++)
++
++
++LEGACY = {"code": "source_fact", "state": "SOURCE_PRESENT_NONZERO_MAPPED", "value": "100.00"}
++FACT = {"code": "source_xml_fact", "path": "/Root[1]/Yitrot[1]/YITRAT-PITZUIM[1]", "source_value": "50"}
++WARNING = {"code": "severance_source_ambiguity", "unresolved": True, "paths": ["/a[1]", "/a[2]"]}
++
++
++def response_fixture():
++    details = [LEGACY, FACT, WARNING]
++    products = [{"source_identity": "synthetic-account", "components": {"a": "100.00"},
++                 "source_history": [{"checksum": "synthetic-checksum", "diagnostics": deepcopy(details)}]}]
++    batch = [{"source_identity": "synthetic-account", "checksum": "synthetic-checksum",
++              "filename": "synthetic.xml", "diagnostics": deepcopy(details)}]
++    return products, batch
++
++
++def test_projection_preserves_legacy_envelope_and_single_full_copy():
++    products, batch = response_fixture()
++    before = deepcopy((products, batch))
++    result = compact_batch_diagnostics(products, batch)
++    assert result == [{**batch[0], "diagnostics": [LEGACY]}]
++    assert (products, batch) == before
++    serialized = json.dumps({"products": products, "diagnostics": result})
++    assert serialized.count('"code": "source_xml_fact"') == 1
++    assert serialized.count('"code": "severance_source_ambiguity"') == 1
++    assert serialized.count('"code": "source_fact"') == 2
++    assert len(serialized) < len(json.dumps({"products": products, "diagnostics": batch}))
++
++
++@pytest.mark.parametrize("change", ["identity", "checksum", "missing", "different", "partial"])
++def test_projection_retains_unpersisted_or_different_evidence(change):
++    products, batch = response_fixture()
++    source = products[0]["source_history"][0]
++    if change == "identity":
++        products[0]["source_identity"] = "other-account"
++    elif change == "checksum":
++        source["checksum"] = "other-checksum"
++    elif change == "missing":
++        source["diagnostics"] = [LEGACY]
++    elif change == "different":
++        source["diagnostics"][1]["source_value"] = "70"
++    else:
++        source["diagnostics"].pop()
++    assert compact_batch_diagnostics(products, batch) == batch
++
++
++def test_same_file_multiple_accounts_are_matched_independently():
++    products, batch = response_fixture()
++    second = {**batch[0], "source_identity": "another-account"}
++    assert compact_batch_diagnostics(products, [*batch, second]) == [
++        {**batch[0], "diagnostics": [LEGACY]}, second,
++    ]
++
++
++NOW = datetime(2026, 12, 6, tzinfo=timezone.utc)
++BINDING = Binding(1, "synthetic-product", "synthetic-component", "synthetic-source",
++                  1, hashlib.sha256(b"synthetic-balance-100.00").hexdigest())
++RULE = Rule("SYNTHETIC_TEST_ONLY", "fixture-1")
++PROOF = Proof(BINDING, RULE, "synthetic-test-evidence", NOW - timedelta(days=1), NOW + timedelta(days=1))
++ACTIVE = ActiveReview(BINDING, Review.VERIFIED, RULE, PROOF)
++MANIFEST = Manifest(1, Scope.C03B, True, (Dependency(BINDING),))
++
++
++def evaluate(review=ACTIVE, manifest=MANIFEST):
++    def provider(client, product, component):
++        assert (client, product, component) == (1, BINDING.product_id, BINDING.component_id)
++        return review
++    return assess(manifest, provider, now=NOW)
++
++
++def test_positive_synthetic_proof_only():
++    assert evaluate().allowed
++
++
++@pytest.mark.parametrize("review,reason", [
++    (None, "NO_EVIDENCE"),
++    (replace(ACTIVE, state=Review.UNREVIEWED), "NOT_VERIFIED"),
++    # Even with an otherwise valid proof, unresolved ambiguity denies use.
++    (replace(ACTIVE, state=Review.UNRESOLVED), "UNRESOLVED_AMBIGUITY"),
++    (replace(ACTIVE, proof=None), "NO_POSITIVE_PROOF"),
++    (replace(ACTIVE, approved_rule=None), "NO_APPROVED_RULE"),
++    (replace(ACTIVE, approved_rule=Rule(RULE.rule_id, "fixture-2")), "PROOF_MISMATCH"),
++    (replace(ACTIVE, approved_rule=Rule("other-rule", RULE.version)), "PROOF_MISMATCH"),
++    (replace(ACTIVE, proof=replace(PROOF, revoked=True)), "PROOF_NOT_CURRENT"),
++    (replace(ACTIVE, proof=replace(PROOF, valid_until=NOW)), "PROOF_NOT_CURRENT"),
++    (replace(ACTIVE, proof=replace(PROOF, valid_from=NOW + timedelta(seconds=1))), "PROOF_NOT_CURRENT"),
++])
++def test_missing_ambiguous_or_invalid_proof(review, reason):
++    decision = evaluate(review)
++    assert not decision.allowed and decision.reason == reason
++
++
++@pytest.mark.parametrize("change", [
++    {"client_id": 2}, {"product_id": "other"}, {"component_id": "other"},
++    {"active_source_id": "old-source"}, {"data_version": 2}, {"balance_fingerprint": "f" * 64},
++])
++def test_all_binding_fields_are_required(change):
++    other = replace(BINDING, **change)
++    assert evaluate(replace(ACTIVE, binding=other)).reason == "STALE_OR_MISMATCHED_SOURCE"
++    assert evaluate(replace(ACTIVE, proof=replace(PROOF, binding=other))).reason == "PROOF_MISMATCH"
++
++
++def test_zero_gap_no_warning_replay_and_manual_edit_are_not_proof():
++    # Technical reconciliation and provenance are intentionally not inputs to assess.
++    # An exact replay with no proof remains unreviewed; a new version is stale.
++    technical_only = replace(ACTIVE, state=Review.UNREVIEWED, proof=None)
++    assert not evaluate(technical_only).allowed
++    assert not evaluate(technical_only).allowed
++    assert not evaluate(replace(ACTIVE, binding=replace(BINDING, data_version=2))).allowed
++    assert not evaluate(replace(ACTIVE, state=Review.UNRESOLVED)).allowed
++
++
++def test_provider_failure_and_independent_operation():
++    def unavailable(*args):
++        raise RuntimeError("synthetic failure")
++    assert assess(MANIFEST, unavailable, now=NOW).reason == "EVIDENCE_PROVIDER_FAILURE"
++    assert assess(Manifest(1, Scope.INDEPENDENT, True), unavailable, now=NOW).allowed
++    assert not assess(replace(MANIFEST, scope=Scope.INDEPENDENT), unavailable, now=NOW).allowed
++    assert not assess(Manifest(1, Scope.UNKNOWN, True), unavailable, now=NOW).allowed
++    assert not assess(Manifest(1, Scope.C03B, True), unavailable, now=NOW).allowed
++    assert not assess(replace(MANIFEST, complete=False), unavailable, now=NOW).allowed
++
++
++def test_saved_result_requires_original_proof_and_current_authority():
++    saved = replace(MANIFEST, saved_result=True)
++    assert not evaluate(manifest=saved).allowed
++    used = RecordedUse(PROOF.evidence_id, RULE, NOW - timedelta(hours=1))
++    saved = replace(saved, dependencies=(Dependency(BINDING, used),))
++    assert evaluate(manifest=saved).allowed
++    assert not evaluate(replace(ACTIVE, binding=replace(BINDING, data_version=2)), saved).allowed
++    assert not evaluate(replace(ACTIVE, proof=replace(PROOF, revoked=True)), saved).allowed
++    assert not evaluate(replace(ACTIVE, proof=replace(PROOF, evidence_id="new-proof")), saved).allowed
++    assert not evaluate(manifest=replace(saved, dependencies=(Dependency(BINDING, replace(used, used_at=NOW - timedelta(days=2))),))).allowed
++    assert not evaluate(manifest=replace(saved, dependencies=(Dependency(BINDING, replace(used, used_at=NOW + timedelta(seconds=1))),))).allowed
++    assert not evaluate(manifest=replace(saved, complete=False)).allowed
++
++
++def test_multi_dependency_all_or_nothing_and_cross_client():
++    other = replace(BINDING, component_id="synthetic-other-component")
++    manifest = replace(MANIFEST, dependencies=(Dependency(BINDING), Dependency(other)))
++    assert not assess(manifest, lambda *args: ACTIVE if args[2] == BINDING.component_id else None, now=NOW).allowed
++    assert assess(manifest, lambda *args: ACTIVE if args[2] == BINDING.component_id else replace(ACTIVE, binding=other, proof=replace(PROOF, binding=other)), now=NOW).allowed
++    cross_client = replace(MANIFEST, dependencies=(Dependency(replace(BINDING, client_id=2)),))
++    assert not evaluate(manifest=cross_client).allowed
+diff --git a/backend/tests/test_c03b_source_evidence.py b/backend/tests/test_c03b_source_evidence.py
+--- a/backend/tests/test_c03b_source_evidence.py
++++ b/backend/tests/test_c03b_source_evidence.py
+@@ -163,7 +163,9 @@ def test_persisted_evidence_and_financial_response_preserve_existing_contract(en
+         assert product["reported_severance_total"] == "100.00"
+         assert product["reconciliation"]["severance_discrepancy"] == "0.00"
+         diagnostics = product["source_history"][0]["diagnostics"]
+-        assert diagnostics == result["diagnostics"][0]["diagnostics"]
++        legacy = [d for d in diagnostics if d["code"] not in {"source_xml_fact", "severance_source_ambiguity"}]
++        assert result["diagnostics"][0]["diagnostics"] == legacy
++        assert any(d["code"] == "source_xml_fact" for d in diagnostics)
+         link = db.scalar(select(PensionProductSourceLink))
+         assert link.raw_content == raw and link.diagnostics == diagnostics
+         assert any(d["code"] == "severance_source_ambiguity" and d["unresolved"] for d in diagnostics)
+@@ -171,6 +173,10 @@ def test_persisted_evidence_and_financial_response_preserve_existing_contract(en
+         retry = import_source_batch(db, 1, [("synthetic.xml", raw)], "test")
+         assert retry["products"][0]["source_history"] == product["source_history"]
+         assert retry["products"][0]["reconciliation"] == product["reconciliation"]
++        assert retry["diagnostics"][0]["diagnostics"] == legacy
++        from app.services.pension_product_service import get_product, product_response
++        detail = product_response(db, get_product(db, 1, product["product_id"]))
++        assert detail["source_history"] == product["source_history"]
+ 
+ 
+ @pytest.mark.parametrize("nested", [False, True])

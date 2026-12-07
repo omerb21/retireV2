@@ -1,0 +1,347 @@
+diff --git a/backend/app/services/pension_product_import_service.py b/backend/app/services/pension_product_import_service.py
+index ef6ec10..4abe925 100644
+--- a/backend/app/services/pension_product_import_service.py
++++ b/backend/app/services/pension_product_import_service.py
+@@ -242,6 +242,155 @@ def _v1_role_fallback(yitrot, balances, diagnostics):
+                 balances[component] = balances.get(component, Decimal("0.00")) + amount
+ 
+ 
++
++def _severance_xml_evidence(root, node, parents, yitrot, product_type, diagnostics):
++    """Trace the existing scans; never supply or normalize an amount for mapping.
++
++    Indexed paths use normalized XML local names and one-based same-tag sibling
++    indices. An absent field has no actual XML path, only its searched scope.
++    """
++    indices = {}
++    paths = {root: f"/{root.tag}[1]"}
++
++    def path(element):
++        if element not in paths:
++            chain = []
++            current = element
++            while current not in paths:
++                chain.append(current)
++                current = parents[current]
++            for child in reversed(chain):
++                parent = parents[child]
++                if child not in indices:
++                    counts = {}
++                    for sibling in parent:
++                        counts[sibling.tag] = counts.get(sibling.tag, 0) + 1
++                        indices[sibling] = counts[sibling.tag]
++                paths[child] = f"{paths[parent]}/{child.tag}[{indices[child]}]"
++        return paths[element]
++
++    # Only an explicit, unique file-header assertion; no inference from tag
++    # names, namespace, a workbook version, or the installed parser.
++    versions = root.findall("./KoteretKovetz/MISPAR-GIRSAT-XML")
++    version = None
++    version_path = None
++    if len(versions) == 1 and (versions[0].text or "").strip():
++        version = versions[0].text.strip()
++        version_path = path(versions[0])
++
++    def fact(element, tag, component, metric, scope, selector, *, contributes=False):
++        raw_value = element.text if element is not None else None
++        if element is None:
++            presence = "missing"
++        elif not (raw_value or "").strip():
++            presence = "empty"
++        else:
++            # Some informational fields were never parsed as money before.
++            # Diagnostic classification must not introduce a validation failure.
++            try:
++                zero = Decimal(raw_value.strip().replace(",", "")) == 0
++            except (ValueError, ArithmeticError):
++                zero = False
++            presence = "explicit_zero" if zero else "value"
++        entry = {
++            "code": "source_xml_fact",
++            "tag": tag,
++            "path": path(element) if element is not None else None,
++            "scope_path": path(scope),
++            "selector": selector,
++            "source_value": raw_value,
++            "presence": presence,
++            "product_type": product_type,
++            "component": component,
++            "metric_kind": metric,
++            "interface_version": version,
++            "interface_version_path": version_path,
++            "contributes_to_component": contributes,
++        }
++        diagnostics.append(entry)
++        return entry
++
++    contributors = {}
++    # Trace exactly the descendant scan used by SEVERANCE_TAGS, including
++    # repeated tags in different branches. Do not infer overlap from equality.
++    for tag, component in SEVERANCE_TAGS.items():
++        occurrences = list(node.iter(tag))
++        metric = "redemption_value" if tag.startswith("ERECH-PIDION-") else (
++            "accumulated_severance" if tag.startswith("TZVIRAT-") else "severance_balance"
++        )
++        for element in occurrences or [None]:
++            contributes = element is not None and bool((element.text or "").strip())
++            entry = fact(element, tag, component, metric, node, f".//{tag}", contributes=contributes)
++            if contributes:
++                contributors.setdefault(component, []).append(entry["path"])
++
++    # Known informational severance fields remain unmapped. No subset rule is
++    # inferred, even when the value equals a mapped amount.
++    for tag in (
++        "ERECH-PIDION-MARKIV-PITZUIM-LEMAS-NOCHECHI",
++        "ERECH-PIDION-PITZUIM-MAAVIDIM-KODMIM-RETZEF-ZEHUYUT",
++        "ERECH-PIDION-PITZUIM-LEHON-MAAVIDIM-KODMIM",
++        "TZVIRAT-PITZUIM-31-12-1999-LEKITZBA",
++    ):
++        for element in node.iter(tag):
++            fact(element, tag, None, "unmapped_severance_measure", node, f".//{tag}")
++
++    # These are the exact two selectors used by reported_severance_total.
++    total_paths = {"direct": [], "nesilut": []}
++    if not yitrot:
++        for prefix in ("./PirteiTaktziv/BlockItrot/Yitrot", "./BlockItrot/Yitrot"):
++            for suffix in ("/YITRAT-PITZUIM", "/NesilutTag/YITRAT-PITZUIM"):
++                fact(None, "YITRAT-PITZUIM", None, "reported_severance_total", node, prefix + suffix)
++            for tag, metric in (
++                ("TOTAL-CHISACHON-MTZBR", "reported_accumulated_savings"),
++                ("TOTAL-ERKEI-PIDION", "reported_redemption_value"),
++            ):
++                fact(None, tag, None, metric, node, prefix + "/PerutYitrot/" + tag)
++    for current in yitrot:
++        scopes = [("direct", current), *(
++            ("nesilut", row) for row in current.findall("./NesilutTag")
++        )]
++        if len(scopes) == 1:
++            fact(None, "YITRAT-PITZUIM", None, "reported_severance_total",
++                 current, "./NesilutTag/YITRAT-PITZUIM")
++        for family, scope in scopes:
++            selector = "./YITRAT-PITZUIM"
++            for element in scope.findall(selector) or [None]:
++                entry = fact(element, "YITRAT-PITZUIM", None, "reported_severance_total", scope, selector)
++                if element is not None:
++                    total_paths[family].append(entry["path"])
++        # Existing C-03A selection and aggregation are untouched; record the
++        # individual source occurrences for the reported account total only.
++        for row in current.findall("./PerutYitrot") or [None]:
++            for tag, metric in (
++                ("TOTAL-CHISACHON-MTZBR", "reported_accumulated_savings"),
++                ("TOTAL-ERKEI-PIDION", "reported_redemption_value"),
++            ):
++                if row is None:
++                    fact(None, tag, None, metric, current, f"./PerutYitrot/{tag}")
++                else:
++                    for element in row.findall(f"./{tag}") or [None]:
++                        fact(element, tag, None, metric, row, f"./{tag}")
++
++    for component, occurrence_paths in contributors.items():
++        if len(occurrence_paths) > 1:
++            diagnostics.append({
++                "code": "severance_source_ambiguity",
++                "reason": "multiple_component_contributors",
++                "component": component,
++                "paths": occurrence_paths,
++                "unresolved": True,
++            })
++    if all(total_paths.values()):
++        diagnostics.append({
++            "code": "severance_source_ambiguity",
++            "reason": "multiple_reported_severance_paths",
++            "component": None,
++            "paths": total_paths["direct"] + total_paths["nesilut"],
++            "unresolved": True,
++        })
++
++
+ def _parse_source(raw: bytes) -> list[dict]:
+     if not raw or len(raw) > 26_214_400:
+         raise PensionProductError("INVALID_SOURCE_SIZE", "גודל קובץ המקור אינו תקין", 422)
+@@ -331,6 +480,7 @@ def _parse_source(raw: bytes) -> list[dict]:
+             raise PensionProductError("AMBIGUOUS_SOURCE_FACT", "פרטי המקור אינם חד־משמעיים", 422)
+         # Raw source is retained in full; enumerate non-authoritative fields too.
+         diagnostics.append({"code": "source_fields", "fields": [{"tag": child.tag, "value": child.text.strip()} for child in node.iter() if not len(child) and child.text and child.text.strip()]})
++        _severance_xml_evidence(root, node, parents, yitrot, product_type, diagnostics)
+         results.append({"identity": identity, "metadata": metadata, "components": {code: exact_money(value) for code, value in balances.items()}, "diagnostics": diagnostics})
+     if len({item["identity"] for item in results}) != len(results):
+         raise PensionProductError("DUPLICATE_SOURCE_ACCOUNT", "הקובץ מכיל סמכויות מתחרות לאותו חשבון", 422)
+diff --git a/backend/tests/test_c03b_source_evidence.py b/backend/tests/test_c03b_source_evidence.py
+new file mode 100644
+index 0000000..0f3b28b
+--- /dev/null
++++ b/backend/tests/test_c03b_source_evidence.py
+@@ -0,0 +1,173 @@
++"""C-03B evidence-only acceptance cases; all input values and identities invented."""
++from decimal import Decimal
++
++import pytest
++
++from app.models.pension_product import COMPONENT_CODES
++from app.services.pension_product_import_service import _parse_source
++from app.services.pension_product_reconciliation import reconcile
++from test_recovery_pension_products import engine  # noqa: F401
++
++CURRENT_REDEMPTION = "ERECH-PIDION-PITZUIM-MAASIK-NOCHECHI"
++CURRENT_BALANCE = "YITRAT-PITZUIM-MAASIK-NOCHECHI"
++UNSETTLED_ACCUMULATED = "TZVIRAT-PITZUIM-PTURIM-MAAVIDIM-KODMIM"
++UNSETTLED_BALANCE = "YITRAT-PITZUIM-LELO-HITCHASHBENOT"
++CONTINUITY = "TZVIRAT-PITZUIM-MAAVIDIM-KODMIM-BERETZEF-KITZBA"
++SUBSET = "TZVIRAT-PITZUIM-31-12-1999-LEKITZBA"
++TOTAL = "YITRAT-PITZUIM"
++PREFIX = "/Root[1]/Mutzar[1]/HeshbonOPolisa[1]/PirteiTaktziv[1]/BlockItrot[1]/Yitrot[1]"
++
++
++def tag(name, value):
++    return f"<{name}>{value}</{name}>"
++
++
++def xml(fields="", totals="", header="", rows="", extra=""):
++    return f"""<Root xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
++    {header}<KOD-MEZAHE-YATZRAN>synthetic-provider</KOD-MEZAHE-YATZRAN>
++    <Mutzar><NetuneiMutzar><SUG-MUTZAR>3</SUG-MUTZAR></NetuneiMutzar>
++    <HeshbonOPolisa><MISPAR-HESHBON>synthetic-account</MISPAR-HESHBON>
++    <PirteiTaktziv><BlockItrot><Yitrot>{rows}{totals}
++    <YitrotShonot>{fields}</YitrotShonot></Yitrot></BlockItrot></PirteiTaktziv>
++    {extra}</HeshbonOPolisa></Mutzar></Root>""".encode()
++
++
++def parsed(raw):
++    account = _parse_source(raw)[0]
++    facts = [d for d in account["diagnostics"] if d["code"] == "source_xml_fact"]
++    warnings = [d for d in account["diagnostics"] if d["code"] == "severance_source_ambiguity"]
++    balances = {c: account["components"].get(c, Decimal(0)) for c in COMPONENT_CODES}
++    meta = account["metadata"]
++    control = reconcile(balances, meta["reported_product_total"],
++                        meta["reported_rewards_total"], meta["reported_severance_total"])
++    return account, facts, warnings, control
++
++
++@pytest.mark.parametrize("left,right,first,second,component,expected", [
++    (CURRENT_REDEMPTION, CURRENT_BALANCE, 100, 100, 0, 200),
++    (UNSETTLED_ACCUMULATED, UNSETTLED_BALANCE, 100, 70, 2, 170),
++    (CURRENT_REDEMPTION, CURRENT_BALANCE, 50, 50, 0, 100),
++    (CURRENT_REDEMPTION, CURRENT_REDEMPTION, 100, 70, 0, 170),
++    (CURRENT_REDEMPTION, CURRENT_BALANCE, 0, 100, 0, 100),
++])
++def test_multiple_contributors_are_ambiguous_not_deduplicated(left, right, first, second, component, expected):
++    raw = xml(tag(left, first) + tag(right, second), tag(TOTAL, expected))
++    account, facts, warnings, control = parsed(raw)
++    code = COMPONENT_CODES[component]
++    assert account["components"][code] == Decimal(expected)
++    assert control["severance_discrepancy"] == 0
++    observed = [f for f in facts if f["component"] == code and f["contributes_to_component"]]
++    assert [f["source_value"] for f in observed] == [str(first), str(second)]
++    assert [f["path"] for f in observed] == [
++        f"{PREFIX}/YitrotShonot[1]/{left}[1]",
++        f"{PREFIX}/YitrotShonot[1]/{right}[{2 if left == right else 1}]",
++    ]
++    assert warnings == [{
++        "code": "severance_source_ambiguity", "reason": "multiple_component_contributors",
++        "component": code, "paths": [f["path"] for f in observed], "unresolved": True,
++    }]
++
++
++def test_equal_distinct_targets_and_unmapped_subset_do_not_imply_overlap():
++    account, facts, warnings, control = parsed(xml(
++        tag(CURRENT_REDEMPTION, 100) + tag(CONTINUITY, 100) + tag(SUBSET, 100), tag(TOTAL, 200)
++    ))
++    assert account["components"] == {COMPONENT_CODES[0]: Decimal(100), COMPONENT_CODES[4]: Decimal(100)}
++    assert control["severance_component_sum"] == 200
++    assert not warnings
++    subset = next(f for f in facts if f["tag"] == SUBSET)
++    assert subset["component"] is None and not subset["contributes_to_component"]
++
++
++@pytest.mark.parametrize("direct,nested,expected", [(50, 50, 100), (100, 70, 170), ("", 0, 0)])
++def test_two_total_paths_preserve_sum_and_warn(direct, nested, expected):
++    totals = tag(TOTAL, direct) + "<NesilutTag>" + tag(TOTAL, nested) + "</NesilutTag>"
++    account, facts, warnings, control = parsed(xml(tag(CURRENT_REDEMPTION, expected), totals))
++    assert account["metadata"]["reported_severance_total"] == Decimal(expected)
++    assert control["severance_discrepancy"] == 0
++    assert [f["path"] for f in facts if f["tag"] == TOTAL] == [
++        f"{PREFIX}/{TOTAL}[1]", f"{PREFIX}/NesilutTag[1]/{TOTAL}[1]",
++    ]
++    assert warnings == [{
++        "code": "severance_source_ambiguity", "reason": "multiple_reported_severance_paths",
++        "component": None, "paths": [f"{PREFIX}/{TOTAL}[1]", f"{PREFIX}/NesilutTag[1]/{TOTAL}[1]"],
++        "unresolved": True,
++    }]
++
++
++def test_absent_empty_nil_zero_and_value_distinct_and_explicit_header_only():
++    header = "<KoteretKovetz><MISPAR-GIRSAT-XML>008</MISPAR-GIRSAT-XML></KoteretKovetz>"
++    account, facts, warnings, control = parsed(xml(
++        tag(CURRENT_REDEMPTION, "  ") + f'<{CURRENT_BALANCE} xsi:nil="true"/>' +
++        tag(UNSETTLED_ACCUMULATED, "0.00") + tag(CONTINUITY, " 1,000.00 "),
++        header=header
++    ))
++    by_tag = {f["tag"]: f for f in facts if f["component"] is not None}
++    assert by_tag[CURRENT_REDEMPTION]["presence"] == "empty"
++    assert by_tag[CURRENT_REDEMPTION]["source_value"] == "  "
++    assert by_tag[CURRENT_BALANCE]["presence"] == "empty"
++    assert by_tag[UNSETTLED_ACCUMULATED]["presence"] == "explicit_zero"
++    assert by_tag[UNSETTLED_BALANCE]["presence"] == "missing"
++    assert by_tag[UNSETTLED_BALANCE]["path"] is None
++    assert by_tag[CONTINUITY]["presence"] == "value"
++    assert by_tag[CONTINUITY]["source_value"] == " 1,000.00 "
++    assert all(f["product_type"] == "3" and f["interface_version"] == "008" for f in facts)
++    assert all(f["interface_version_path"] == "/Root[1]/KoteretKovetz[1]/MISPAR-GIRSAT-XML[1]" for f in facts)
++    assert account["components"] == {COMPONENT_CODES[2]: Decimal(0), COMPONENT_CODES[4]: Decimal(1000)}
++    assert not warnings
++    assert all(f["presence"] == "missing" for f in facts if f["tag"] == TOTAL)
++    assert control["severance_discrepancy"] is None
++
++
++def test_repeated_branches_and_no_version_guess():
++    extra = "<History><YitrotShonot>" + tag(CURRENT_REDEMPTION, 100) + "</YitrotShonot></History>"
++    account, facts, warnings, _ = parsed(xml(tag(CURRENT_REDEMPTION, 100), extra=extra))
++    assert account["components"][COMPONENT_CODES[0]] == 200
++    assert len(warnings) == 1
++    assert warnings[0]["paths"][1].endswith(f"/History[1]/YitrotShonot[1]/{CURRENT_REDEMPTION}[1]")
++    assert all(f["interface_version"] is None for f in facts)
++    conflicting = "<KoteretKovetz><MISPAR-GIRSAT-XML>008</MISPAR-GIRSAT-XML><MISPAR-GIRSAT-XML>009</MISPAR-GIRSAT-XML></KoteretKovetz>"
++    assert all(f["interface_version"] is None for f in parsed(xml(header=conflicting))[1])
++
++
++def test_product_reported_measures_keep_c03a_semantics_and_existing_diagnostics():
++    rows = (
++        "<PerutYitrot><KOD-SUG-HAFRASHA>4</KOD-SUG-HAFRASHA>"
++        "<TOTAL-CHISACHON-MTZBR>100</TOTAL-CHISACHON-MTZBR><TOTAL-ERKEI-PIDION>70</TOTAL-ERKEI-PIDION></PerutYitrot>"
++        "<PerutYitrot><KOD-SUG-HAFRASHA>4</KOD-SUG-HAFRASHA>"
++        "<TOTAL-CHISACHON-MTZBR>70</TOTAL-CHISACHON-MTZBR><TOTAL-ERKEI-PIDION>100</TOTAL-ERKEI-PIDION></PerutYitrot>"
++    )
++    account, facts, warnings, control = parsed(xml(rows=rows))
++    assert account["metadata"]["reported_product_total"] == 170
++    assert control["product_discrepancy"] == 0
++    assert len([d for d in account["diagnostics"] if d["code"] == "reported_total_row_difference"]) == 2
++    assert not [d for d in account["diagnostics"] if d["code"] == "reported_total_mismatch"]
++    savings = [f for f in facts if f["metric_kind"] == "reported_accumulated_savings"]
++    assert [f["source_value"] for f in savings] == ["100", "70"]
++    assert savings[1]["path"].endswith("/PerutYitrot[2]/TOTAL-CHISACHON-MTZBR[1]")
++    assert not warnings
++
++
++def test_persisted_evidence_and_financial_response_preserve_existing_contract(engine):
++    from sqlalchemy import select
++    from sqlalchemy.orm import Session
++    from app.models.pension_product import PensionProductSourceLink
++    from app.services.pension_product_import_service import import_source_batch
++
++    raw = xml(tag(CURRENT_REDEMPTION, 50) + tag(CURRENT_BALANCE, 50), tag(TOTAL, 100))
++    with Session(engine) as db, db.begin():
++        result = import_source_batch(db, 1, [("synthetic.xml", raw)], "test")
++        product = result["products"][0]
++        assert len(product["components"]) == 11
++        assert product["components"][COMPONENT_CODES[0]] == "100.00"
++        assert product["reported_severance_total"] == "100.00"
++        assert product["reconciliation"]["severance_discrepancy"] == "0.00"
++        diagnostics = product["source_history"][0]["diagnostics"]
++        assert diagnostics == result["diagnostics"][0]["diagnostics"]
++        link = db.scalar(select(PensionProductSourceLink))
++        assert link.raw_content == raw and link.diagnostics == diagnostics
++        assert any(d["code"] == "severance_source_ambiguity" and d["unresolved"] for d in diagnostics)
++    with Session(engine) as db, db.begin():
++        retry = import_source_batch(db, 1, [("synthetic.xml", raw)], "test")
++        assert retry["products"][0]["source_history"] == product["source_history"]
++        assert retry["products"][0]["reconciliation"] == product["reconciliation"]

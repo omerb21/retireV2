@@ -1,0 +1,477 @@
+diff --git a/backend/alembic/c03b_551a_pending.py b/backend/alembic/c03b_551a_pending.py
+deleted file mode 100644
+index 7700440..0000000
+--- a/backend/alembic/c03b_551a_pending.py
++++ /dev/null
+@@ -1,15 +0,0 @@
+-"""A0 HOLD: deliberately outside versions/. No invented Alembic parent.
+-After checking the exact composite checkout and unique head, supervisor may
+-create a normal revision in versions/ with that verified down_revision and
+-these upgrade/downgrade bodies. Do not stamp or run against a live database.
+-"""
+-from alembic import op
+-from app.services.c03b_551a_schema import install
+-
+-
+-def upgrade():
+-    install(op.get_bind())
+-
+-
+-def downgrade():
+-    raise RuntimeError('C03B evidence retention: destructive downgrade forbidden')
+diff --git a/backend/alembic/versions/c03b551a0553_c03b_evidence.py b/backend/alembic/versions/c03b551a0553_c03b_evidence.py
+new file mode 100644
+index 0000000..320c9c4
+--- /dev/null
++++ b/backend/alembic/versions/c03b551a0553_c03b_evidence.py
+@@ -0,0 +1,20 @@
++"""551-A additive evidence tables; local acceptance only.
++
++Parent a474c2d8e190 verified by supervisor in the composite checkout.
++Do not run against staging, production or customer data.
++"""
++from alembic import op
++from app.services.c03b_551a_schema import install
++
++revision = 'c03b551a0553'
++down_revision = 'a474c2d8e190'
++branch_labels = None
++depends_on = None
++
++
++def upgrade():
++    install(op.get_bind())
++
++
++def downgrade():
++    raise RuntimeError('C03B evidence retention: destructive downgrade forbidden')
+diff --git a/backend/app/services/c03b_551a_schema.py b/backend/app/services/c03b_551a_schema.py
+index 7a2aa33..6e9cfed 100644
+--- a/backend/app/services/c03b_551a_schema.py
++++ b/backend/app/services/c03b_551a_schema.py
+@@ -1,4 +1,4 @@
+-"""Isolated additive PG16 schema. Not registered in application or Alembic.
++"""Isolated additive PG16 schema. No live application adapter.
+ 
+ Install only in an explicitly authorized local test database. No canonical FK,
+ no balance column, no destructive downgrade. The owner is a migration role,
+diff --git a/backend/app/services/c03b_551a_service.py b/backend/app/services/c03b_551a_service.py
+index e036081..3eb0c00 100644
+--- a/backend/app/services/c03b_551a_service.py
++++ b/backend/app/services/c03b_551a_service.py
+@@ -1,6 +1,7 @@
+ """551-A isolated persistence harness. No live adapter, route, financial rule or balance.
+ Provider contract: discover returns complete server-owned dependency keys; read
+-returns current facts after locks; every synthetic writer uses the same locks.
++returns current facts after locks; input_digest derives the current input from
++fixture state after locks; every synthetic writer uses the same locks.
+ No claim that these locks cover existing application producers (551-B).
+ """
+ from dataclasses import dataclass
+@@ -49,6 +50,7 @@ class Rule:
+     scope: str
+     version: str
+     fingerprint: bytes
++    approved: bool = False
+ 
+ 
+ @dataclass(frozen=True)
+@@ -140,7 +142,7 @@ def latest(conn, source_id):
+ 
+ 
+ def valid_proof(event, rule, at):
+-    return bool(event and event['event_kind']=='verify' and event['rule_scope']==rule.scope
++    return bool(rule.approved is True and event and event['event_kind']=='verify' and event['rule_scope']==rule.scope
+                 and event['rule_version']==rule.version and event['rule_digest']==rule.fingerprint
+                 and event['recorded_at']<=at<event['valid_until'])
+ 
+@@ -165,6 +167,7 @@ class Harness:
+     def _rule(self, conn, key):
+         rule = self.provider.rule(conn,key.scope)
+         require(isinstance(rule, Rule) and rule.scope==key.scope and bool(rule.version) and len(rule.fingerprint)==32, 'RULE_UNKNOWN')
++        require(rule.approved is True, 'RULE_NOT_APPROVED')
+         return rule
+ 
+     def record_source(self, key, actor, produce=None):
+@@ -214,8 +217,7 @@ class Harness:
+                    reason=reason,actor_id=actor,authority_reference=auth,recorded_at=at,valid_until=until),('evidence_manifest',))
+             return eid
+ 
+-    def _capture(self, conn, client, operation, input_digest):
+-        require(len(input_digest)==32,'BAD_INPUT_DIGEST')
++    def _capture(self, conn, client, operation):
+         scope, keys = self.provider.discover(conn,client,operation)
+         keys = tuple(sorted(keys))
+         require((scope=='independent' and not keys) or (scope=='c03b' and bool(keys)), 'SCOPE_UNPROVEN')
+@@ -231,6 +233,8 @@ class Harness:
+             require(stored,'SOURCE_UNRECORDED')
+             proof=latest(conn,stored['source_version_id'])
+             facts.append((key,stored,proof,self._rule(conn,key)))
++        input_digest=self.provider.input_digest(conn,client,operation)
++        require(isinstance(input_digest,bytes) and len(input_digest)==32,'BAD_INPUT_DIGEST')
+         at=now(conn)
+         uses=[]
+         for key,stored,proof,rule in facts:
+@@ -240,12 +244,14 @@ class Harness:
+ 
+     def capture(self,client,operation,input_digest):
+         with self.engine.begin() as conn:
+-            return self._capture(conn,client,operation,input_digest)[0]
++            captured,_=self._capture(conn,client,operation)
++            require(captured.input_digest==input_digest,'INPUT_CHANGED')
++            return captured
+ 
+     def accept(self, captured, result_kind, result_reference, result_version, result_digest, write=None):
+         require(len(result_digest)==32,'BAD_RESULT_DIGEST')
+         with self.engine.begin() as conn:
+-            current,at=self._capture(conn,captured.client,captured.operation,captured.input_digest)
++            current,at=self._capture(conn,captured.client,captured.operation)
+             require(current==captured,'CAPTURE_CHANGED')
+             bid=str(uuid4())
+             manifest=use_manifest(current.uses)
+@@ -258,6 +264,9 @@ class Harness:
+                        source_version_id=use.source_id,verification_event_id=use.proof_id,dependency_role=use.key.role))
+             if write is not None:
+                 write(conn,bid)  # fixture output only; same transaction, no external publication
++            # Count is also enforced by a deferred DB constraint; digest is
++            # checked here against persisted evidence before the transaction commits.
++            self._history(conn,current.client,bid)
+             return bid
+ 
+     def history(self,client,binding_id):
+@@ -274,8 +283,8 @@ class Harness:
+ 
+     def current_result(self,client,binding_id,operation,input_digest,result_digest):
+         with self.engine.begin() as conn:
+-            current,_=self._capture(conn,client,operation,input_digest)
++            current,_=self._capture(conn,client,operation)
+             binding,manifest=self._history(conn,client,binding_id)
+-            require(binding['operation_key']==operation and binding['input_digest']==input_digest and binding['result_digest']==result_digest
++            require(binding['operation_key']==operation and binding['input_digest']==current.input_digest==input_digest and binding['result_digest']==result_digest
+                     and manifest_digest(use_manifest(current.uses))==manifest_digest(manifest),'HISTORICAL_ONLY')
+             return binding
+diff --git a/backend/tests/C03B_551A_ACCEPTANCE.md b/backend/tests/C03B_551A_ACCEPTANCE.md
+index 378eba9..c5a7b4f 100644
+--- a/backend/tests/C03B_551A_ACCEPTANCE.md
++++ b/backend/tests/C03B_551A_ACCEPTANCE.md
+@@ -2,22 +2,33 @@
+ 
+ This is an incremental additions-only patch. Required parent: exact
+ 82433060694bd06a22aedf1d625a0a1c16cfb4dd plus accepted 536/538/540/541.
+-No existing file is changed. No production wiring or rule authority exists.
++553 changes only files introduced by 551-A. No production wiring or rule authority exists.
+ 
+-## A0 HOLD
+-The complete composite checkout and Alembic head were not available in the
+-build container. `alembic/c03b_551a_pending.py` is intentionally outside
+-`versions/`, not a registered revision. In the supervisor's verified checkout,
+-inspect `alembic heads` and the actual local database revision. Only after A0
+-is verified, create the single local revision with the verified parent and the
+-pending upgrade/downgrade bodies. Do not guess, stamp or run against live data.
+-The PG tests exercise the identical install function without Alembic registration.
++## 553: registered revision; A0/A1 execution still pending
++The supervisor reports the unique composite head `a474c2d8e190`. Revision
++`c03b551a0553` uses that exact parent and replaces the pending file. The full
++revision graph and database upgrade were not checked in the build container.
++On a verified composite checkout, use only a disposable PG16 database with
++synthetic data and a local Unix socket. Inspect the Alembic configuration and
++resolved database URL before any command that connects. Confirm the target
++is the disposable database, PG16, Unix socket, and no customer data. From
++`backend`, run `alembic heads` (expect only c03b551a0553), `alembic history`
++(check its parent), and `alembic current` on that database. For a fresh empty
++DB, run `alembic upgrade a474c2d8e190` first; never stamp to bypass migrations.
++Record the existing schema inventory and `alembic current` (expect parent),
++then run `alembic upgrade c03b551a0553`. Check `alembic current`, exactly four
++additional tables, their constraints/indexes/triggers, and no changes to
++existing canonical tables. Run the PG16 tests separately on the empty fixture
++DB described below; they exercise the same install function, not the revision
++graph. No destructive downgrade; discard only the disposable test database.
+ 
+ ## Commands (from repository root, no application startup)
+ 
+ ```
+ git apply --check RETIRE_V2_551A_incremental.patch
+ git apply RETIRE_V2_551A_incremental.patch
++git apply --check RETIRE_V2_553_incremental.patch
++git apply RETIRE_V2_553_incremental.patch
+ PYTHONPATH=backend python -m pytest --noconftest -q backend/tests/test_c03b_551a_unit.py backend/tests/test_c03b_551a_pg16.py backend/tests/test_c03b_540_isolated.py
+ ```
+ 
+@@ -47,7 +58,10 @@ that a compromised migration owner or arbitrary SQL writer cannot forge new
+ rows. Future real verification authority must be separately authorized.
+ The schema checks chain ownership, positive event kind and dependency count;
+ the service checks manifest fingerprints, rule/source currentness and complete
+-set. It is not a balance store. A new positive review replaces the previous
++set. 553 re-reads persisted count and digest after the output callback and before
++commit; the DB constraint checks count only. Input digest is derived by the
++fixture provider under locks, not reused from the capture or request. Rule
++approval must be explicit; no real rule or authority is provided. It is not a balance store. A new positive review replaces the previous
+ one without editing it; revocation targets the latest positive review of the
+ current source. Old source results remain history, not eligible for new use.
+ 
+diff --git a/backend/tests/test_c03b_551a_pg16.py b/backend/tests/test_c03b_551a_pg16.py
+index 9a7aa24..57b5607 100644
+--- a/backend/tests/test_c03b_551a_pg16.py
++++ b/backend/tests/test_c03b_551a_pg16.py
+@@ -45,7 +45,17 @@ class Provider:
+ 
+     def rule(self,conn,scope):
+         version=conn.scalar(text("SELECT value FROM fixture_state WHERE key='rule'"))
+-        return Rule(scope,version,digest(['synthetic-rule',version]))
++        if version not in ('v1','v2','unapproved'): return None
++        return Rule(scope,version,digest(['synthetic-rule',version]),approved=version in ('v1','v2'))
++
++    def input_digest(self,conn,client,operation):
++        value=conn.scalar(text('SELECT value FROM fixture_state WHERE key=:k'),{'k':f'input:{client}:{operation}'})
++        return digest(value) if value is not None else None
++
++    def put_input(self,conn,client,operation,value):
++        _,keys=self.discover(conn,client,operation)
++        acquire(conn,client,keys)
++        conn.execute(text('INSERT INTO fixture_state(key,value) VALUES (:k,CAST(:v AS jsonb)) ON CONFLICT(key) DO UPDATE SET value=excluded.value'),dict(k=f'input:{client}:{operation}',v=canonical(value)))
+ 
+     def authority(self,conn,actor,permission):
+         return 'fixture-grant:'+permission if actor=='synthetic-authorized' else None
+@@ -95,6 +105,10 @@ def pg():
+             # separate transactions for distinct clients; no inverted lock order
+         for key in (KEY,KEY2,OTHER):
+             with engine.begin() as conn: provider.put_source(conn,key)
++        for client in (1,2):
++            for operation in ('single','multi','independent'):
++                if client==2 and operation=='multi': continue
++                with engine.begin() as conn: provider.put_input(conn,client,operation,'input')
+         yield engine,provider,Harness(engine,provider),role
+     finally:
+         engine.dispose()
+@@ -306,3 +320,64 @@ def test_provider_failure_and_no_retroactive_history(pg):
+     with pytest.raises(RuntimeError,match='provider unavailable'): capture(h)
+     assert h.history(1,bid)==before
+     with pytest.raises(Rejected,match='RESULT_UNKNOWN'): h.history(1,str(uuid4()))
++
++
++@pytest.mark.parametrize('version,error',[('unapproved','RULE_NOT_APPROVED'),('unknown-rule','RULE_UNKNOWN')])
++def test_rule_without_approval(pg,version,error):
++    e,p,h,_=pg
++    sid=h.record_source(KEY,'synthetic-authorized')
++    with e.begin() as conn: p.put_rule(conn,version)
++    with pytest.raises(Rejected,match=error):
++        h.review(KEY,'synthetic-authorized',EVIDENCE,'fixture',expected_source_id=sid)
++    with e.connect() as conn:
++        assert conn.scalar(text('SELECT count(*) FROM c03b_verification_events'))==0
++    with e.begin() as conn: p.put_rule(conn,'v1')
++    verify(h); c=capture(h); bid=accept(h,c)
++    with e.begin() as conn: p.put_rule(conn,version)
++    with pytest.raises(Rejected,match=error): accept(h,c)
++    with pytest.raises(Rejected,match=error):
++        h.current_result(1,bid,'single',digest('input'),digest('output'))
++
++
++def test_input_only_change(pg):
++    e,p,h,_=pg
++    verify(h); c=capture(h); bid=accept(h,c)
++    before=h.history(1,bid)
++    with e.begin() as conn: p.put_input(conn,1,'single','changed-input')
++    fresh=h.capture(1,'single',digest('changed-input'))
++    assert fresh.uses==c.uses and fresh.input_digest!=c.input_digest
++    with pytest.raises(Rejected,match='INPUT_CHANGED'): capture(h)
++    with pytest.raises(Rejected,match='CAPTURE_CHANGED'): accept(h,c)
++    for claimed in (c.input_digest,fresh.input_digest):
++        with pytest.raises(Rejected,match='HISTORICAL_ONLY'):
++            h.current_result(1,bid,'single',claimed,digest('output'))
++    assert h.history(1,bid)==before
++
++
++def test_equal_count_wrong_digest_rolls_back_after_output(pg,monkeypatch):
++    import app.services.c03b_551a_service as svc
++    e,_,h,_=pg
++    verify(h); c=capture(h)
++    original=svc.insert
++    def wrong_evidence(conn,table,values,json_fields=()):
++        if table=='c03b_result_evidence':
++            values=dict(values,dependency_role='wrong-role')  # valid FK and count, different digest
++        return original(conn,table,values,json_fields)
++    monkeypatch.setattr(svc,'insert',wrong_evidence)
++    callback_ran=[]
++    def write(conn,bid):
++        conn.execute(text("INSERT INTO fixture_state VALUES ('output','null')"))
++        assert conn.scalar(text('SELECT count(*) FROM c03b_result_evidence'))==1
++        assert conn.scalar(text('SELECT dependency_count FROM c03b_result_bindings'))==1
++        # The DB count constraints accept this set; only the service digest check rejects it.
++        conn.execute(text('SET CONSTRAINTS c03b_binding_complete, c03b_evidence_complete IMMEDIATE'))
++        callback_ran.append(True)
++    with pytest.raises(Rejected,match='RESULT_EVIDENCE_INCOMPLETE'):
++        h.accept(c,'fixture','result','1',digest('output'),write=write)
++    assert callback_ran==[True]
++    with e.connect() as conn:
++        assert conn.scalar(text('SELECT count(*) FROM c03b_result_bindings'))==0
++        assert conn.scalar(text('SELECT count(*) FROM c03b_result_evidence'))==0
++        assert conn.scalar(text("SELECT count(*) FROM fixture_state WHERE key='output'"))==0
++    monkeypatch.setattr(svc,'insert',original)
++    assert accept(h,c)  # failed attempt did not reserve the result identity
+diff --git a/backend/tests/test_c03b_551a_unit.py b/backend/tests/test_c03b_551a_unit.py
+index 5eafdf1..47740cf 100644
+--- a/backend/tests/test_c03b_551a_unit.py
++++ b/backend/tests/test_c03b_551a_unit.py
+@@ -1,12 +1,15 @@
+ """Offline checks, no DB and no application startup."""
++from contextlib import contextmanager
++from copy import deepcopy
+ from datetime import datetime, timedelta, timezone
+ from pathlib import Path
+ from types import SimpleNamespace
+ import ast
++import importlib.util
+ import pytest
+ from app.services.c03b_551a_schema import DDL, TABLES
+ from app.services.c03b_551a_service import (digest, manifest_digest, valid_proof, Rule, Key, Source,
+-                                          source_values, acquire, Rejected)
++                                          source_values, acquire, Rejected, Harness)
+ 
+ 
+ def test_manifest_order_and_duplicate():
+@@ -15,16 +18,17 @@ def test_manifest_order_and_duplicate():
+         manifest_digest([{'a':1},{'a':1}])
+ 
+ 
+-@pytest.mark.parametrize('change', ['revoke','version','scope','digest','expired','future','missing'])
++@pytest.mark.parametrize('change', ['revoke','version','scope','digest','expired','future','missing','unapproved'])
+ def test_proof_rejects(change):
+     now=datetime.now(timezone.utc)
+-    rule=Rule('scope','1',digest('rule'))
++    rule=Rule('scope','1',digest('rule'),approved=True)
+     proof=dict(event_kind='verify',rule_scope='scope',rule_version='1',rule_digest=rule.fingerprint,
+                recorded_at=now-timedelta(seconds=1),valid_until=now+timedelta(seconds=1))
+     assert valid_proof(proof,rule,now)
+     changes={'revoke':('event_kind','revoke'),'version':('rule_version','2'),'scope':('rule_scope','other'),
+              'digest':('rule_digest',digest('other')),'expired':('valid_until',now),'future':('recorded_at',now+timedelta(seconds=1))}
+     if change=='missing': proof=None
++    elif change=='unapproved': rule=Rule('scope','1',digest('rule'))
+     else:
+         k,v=changes[change];proof[k]=v
+     assert not valid_proof(proof,rule,now)
+@@ -48,16 +52,24 @@ def test_lock_order_and_cross_client(monkeypatch):
+     with pytest.raises(Rejected,match='BAD_SCOPE'): acquire(conn,1,(Key('a',2,'p','a'),))
+ 
+ 
+-def test_schema_shape_and_pending_revision():
++def test_schema_shape_and_registered_revision(monkeypatch):
+     assert len(TABLES)==4
+     assert sum(x.startswith('CREATE TABLE ') for x in DDL)==4
+     assert 'component_code varchar(128)' in '\n'.join(DDL)
+     assert not any('REFERENCES pension_' in x or 'ON DELETE CASCADE' in x for x in DDL)
+     assert sum('BEFORE UPDATE OR DELETE OR TRUNCATE' in x for x in DDL)==4
+     root=Path(__file__).resolve().parents[1]
+-    pending=root/'alembic/c03b_551a_pending.py'
+-    assert pending.exists() and not (root/'alembic/versions/c03b_551a_pending.py').exists()
+-    assert not any(isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='down_revision' for t in n.targets) for n in ast.walk(ast.parse(pending.read_text())))
++    revision=root/'alembic/versions/c03b551a0553_c03b_evidence.py'
++    assert not (root/'alembic/c03b_551a_pending.py').exists()
++    spec=importlib.util.spec_from_file_location('revision_553',revision)
++    module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
++    assert module.revision=='c03b551a0553' and module.down_revision=='a474c2d8e190'
++    assert module.branch_labels is None and module.depends_on is None
++    conn=object(); calls=[]
++    monkeypatch.setattr(module,'op',SimpleNamespace(get_bind=lambda:conn))
++    monkeypatch.setattr(module,'install',lambda bind:calls.append(bind))
++    module.upgrade(); assert calls==[conn]
++    with pytest.raises(RuntimeError,match='destructive downgrade forbidden'): module.downgrade()
+ 
+ 
+ def test_no_live_imports_in_new_modules():
+@@ -75,3 +87,96 @@ def test_existing_entrypoint_has_no_551a_wiring():
+     for p in (root/'app').rglob('*.py'):
+         if p.name.startswith('c03b_551a_'): continue
+         assert 'c03b_551a_' not in p.read_text(), str(p)
++
++
++@pytest.fixture
++def memory_harness(monkeypatch):
++    """Exercise real capture/accept/history against a mock transactional store.
++    No claim of database constraints or PG rollback from this fixture.
++    """
++    import app.services.c03b_551a_service as svc
++    key=Key('s',1,'p','c'); at=datetime.now(timezone.utc)
++    rule=Rule('s','1',digest('rule'),approved=True)
++    source=Source('code',1,'manual','create','op',[{'document':'synthetic'}],digest('50'),True,False)
++    proof=dict(event_id='proof',event_kind='verify',rule_scope='s',rule_version='1',rule_digest=rule.fingerprint,
++               recorded_at=at-timedelta(seconds=1),valid_until=at+timedelta(seconds=1))
++    state=SimpleNamespace(value='input',rule=rule,locked=False,wrong=False,reads=0)
++    data=dict(bindings=[],evidence=[],outputs=[])
++    class Conn:
++        def execute(self,statement,params):
++            assert 'FROM c03b_result_evidence' in str(statement)
++            items=[i for i in data['evidence'] if i['binding_id']==params['b'] and i['client_id']==params['c']]
++            return SimpleNamespace(mappings=lambda:SimpleNamespace(all=lambda:items))
++    class Engine:
++        @contextmanager
++        def begin(self):
++            before=deepcopy(data); state.locked=False
++            try: yield Conn()
++            except BaseException:
++                data.clear(); data.update(before); raise
++            finally: state.locked=False
++    def acquire(conn,client,keys):
++        assert client==1 and keys==(key,); state.locked=True
++    def input_digest(conn,client,operation):
++        assert state.locked and client==1 and operation=='single'
++        state.reads+=1
++        return digest(state.value)
++    def insert(conn,table,values,json_fields=()):
++        assert state.locked
++        if table=='c03b_result_bindings': data['bindings'].append(dict(values))
++        elif table=='c03b_result_evidence':
++            data['evidence'].append(dict(values,dependency_role='wrong') if state.wrong else dict(values))
++        else: raise AssertionError(table)
++    def row(conn,sql,**params):
++        assert 'FROM c03b_result_bindings' in sql
++        return next((i for i in data['bindings'] if i['binding_id']==params['b'] and i['client_id']==params['c']),None)
++    provider=SimpleNamespace(discover=lambda *a:('c03b',(key,)),source=lambda *a:source,
++                             rule=lambda *a:state.rule,input_digest=input_digest)
++    monkeypatch.setattr(svc,'acquire',acquire)
++    monkeypatch.setattr(svc,'find_source',lambda *a:({'source_version_id':'source'},{}))
++    monkeypatch.setattr(svc,'latest',lambda *a:proof)
++    monkeypatch.setattr(svc,'now',lambda conn:at)
++    monkeypatch.setattr(svc,'insert',insert)
++    monkeypatch.setattr(svc,'row',row)
++    return Harness(Engine(),provider),state,data
++
++
++def test_current_input_rederived_under_lock(memory_harness):
++    h,state,data=memory_harness
++    captured=h.capture(1,'single',digest('input'))
++    bid=h.accept(captured,'fixture','result','1',digest('output'))
++    before=h.history(1,bid)
++    assert h.current_result(1,bid,'single',captured.input_digest,digest('output'))
++    state.value='changed'
++    fresh=h.capture(1,'single',digest('changed'))
++    assert fresh.uses==captured.uses and fresh.input_digest!=captured.input_digest
++    with pytest.raises(Rejected,match='INPUT_CHANGED'): h.capture(1,'single',captured.input_digest)
++    with pytest.raises(Rejected,match='CAPTURE_CHANGED'):
++        h.accept(captured,'fixture','result','2',digest('output'))
++    for claimed in (captured.input_digest,fresh.input_digest):
++        with pytest.raises(Rejected,match='HISTORICAL_ONLY'):
++            h.current_result(1,bid,'single',claimed,digest('output'))
++    assert h.history(1,bid)==before and len(data['bindings'])==1
++    assert state.reads==8
++
++
++@pytest.mark.parametrize('rule,error',[(None,'RULE_UNKNOWN'),(Rule('s','1',digest('rule')),'RULE_NOT_APPROVED')])
++def test_capture_requires_approved_rule(memory_harness,rule,error):
++    h,state,_=memory_harness
++    state.rule=rule
++    with pytest.raises(Rejected,match=error): h.capture(1,'single',digest('input'))
++
++
++def test_accept_checks_equal_count_wrong_digest_after_callback(memory_harness):
++    h,state,data=memory_harness
++    captured=h.capture(1,'single',digest('input')); state.wrong=True
++    called=[]
++    def write(conn,bid):
++        assert len(data['evidence'])==data['bindings'][0]['dependency_count']==1
++        data['outputs'].append(bid); called.append(bid)
++    with pytest.raises(Rejected,match='RESULT_EVIDENCE_INCOMPLETE'):
++        h.accept(captured,'fixture','result','1',digest('output'),write=write)
++    assert len(called)==1 and data==dict(bindings=[],evidence=[],outputs=[])
++    state.wrong=False
++    bid=h.accept(captured,'fixture','result','1',digest('output'),write=write)
++    assert data['outputs']==[bid] and len(h.history(1,bid)[1])==1

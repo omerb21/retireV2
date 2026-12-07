@@ -1,0 +1,186 @@
+diff --git a/backend/app/services/c03b_import_response.py b/backend/app/services/c03b_import_response.py
+index 1dc786f..6369f2f 100644
+--- a/backend/app/services/c03b_import_response.py
++++ b/backend/app/services/c03b_import_response.py
+@@ -9,6 +9,7 @@ def compact_batch_diagnostics(products, diagnostics):
+     Match account identity AND checksum, not filename or monetary value.
+     A replay of an old import can have new parser facts absent from persisted
+     history; keep those facts in the batch diagnostics in that case.
++    Keep a compact unresolved warning for existing batch-only consumers.
+     All legacy diagnostics, ordering and envelope fields remain unchanged.
+     """
+     history = {}
+@@ -23,7 +24,13 @@ def compact_batch_diagnostics(products, diagnostics):
+         detail = [d for d in items if d.get("code") in _DETAIL_CODES]
+         key = (entry["source_identity"], entry["checksum"])
+         if detail and detail in history.get(key, []):
+-            result.append({**entry, "diagnostics": [d for d in items if d.get("code") not in _DETAIL_CODES]})
++            compact = []
++            for item in items:
++                if item.get("code") not in _DETAIL_CODES:
++                    compact.append(item)
++                elif item.get("code") == "severance_source_ambiguity" and item.get("unresolved") is True:
++                    compact.append({"code": item["code"], "unresolved": True})
++            result.append({**entry, "diagnostics": compact})
+         else:
+             result.append(entry)
+     return result
+diff --git a/backend/tests/test_c03b_540_isolated.py b/backend/tests/test_c03b_540_isolated.py
+index 6476323..a470d0a 100644
+--- a/backend/tests/test_c03b_540_isolated.py
++++ b/backend/tests/test_c03b_540_isolated.py
+@@ -16,6 +16,7 @@ from app.services.c03b_eligibility_prototype import (
+ LEGACY = {"code": "source_fact", "state": "SOURCE_PRESENT_NONZERO_MAPPED", "value": "100.00"}
+ FACT = {"code": "source_xml_fact", "path": "/Root[1]/Yitrot[1]/YITRAT-PITZUIM[1]", "source_value": "50"}
+ WARNING = {"code": "severance_source_ambiguity", "unresolved": True, "paths": ["/a[1]", "/a[2]"]}
++SHORT_WARNING = {"code": "severance_source_ambiguity", "unresolved": True}
+ 
+ 
+ def response_fixture():
+@@ -31,11 +32,14 @@ def test_projection_preserves_legacy_envelope_and_single_full_copy():
+     products, batch = response_fixture()
+     before = deepcopy((products, batch))
+     result = compact_batch_diagnostics(products, batch)
+-    assert result == [{**batch[0], "diagnostics": [LEGACY]}]
++    assert result == [{**batch[0], "diagnostics": [LEGACY, SHORT_WARNING]}]
+     assert (products, batch) == before
+     serialized = json.dumps({"products": products, "diagnostics": result})
+     assert serialized.count('"code": "source_xml_fact"') == 1
+-    assert serialized.count('"code": "severance_source_ambiguity"') == 1
++    assert serialized.count('"code": "severance_source_ambiguity"') == 2
++    assert serialized.count(json.dumps(WARNING)) == 1
++    assert serialized.count(json.dumps(SHORT_WARNING)) == 1
++    assert serialized.count('"paths"') == 1
+     assert serialized.count('"code": "source_fact"') == 2
+     assert len(serialized) < len(json.dumps({"products": products, "diagnostics": batch}))
+ 
+@@ -61,10 +65,49 @@ def test_same_file_multiple_accounts_are_matched_independently():
+     products, batch = response_fixture()
+     second = {**batch[0], "source_identity": "another-account"}
+     assert compact_batch_diagnostics(products, [*batch, second]) == [
+-        {**batch[0], "diagnostics": [LEGACY]}, second,
++        {**batch[0], "diagnostics": [LEGACY, SHORT_WARNING]}, second,
+     ]
+ 
+ 
++def exception_files(rows):
++    # Mirrors CreateClientScreen.tsx:51-62 for JSON diagnostics.
++    return list(dict.fromkeys(row["filename"] for row in rows for item in row["diagnostics"]
++                             if isinstance(item, dict) and (item.get("unresolved") is True
++                                 or item.get("code") in {"unmapped_layer", "ambiguous_field"})))
++
++
++@pytest.mark.parametrize("nested", [False, True])
++@pytest.mark.parametrize("ambiguous", [False, True])
++def test_zero_gap_batch_only_consumer(nested, ambiguous):
++    # Synthetic response matching 538's repeated-total parser cases.
++    prefix = "/Root[1]/Mutzar[1]/HeshbonOPolisa[1]/PirteiTaktziv[1]/BlockItrot[1]/Yitrot[1]"
++    if nested:
++        prefix += "/NesilutTag[1]"
++    paths = [f"{prefix}/YITRAT-PITZUIM[{i}]" for i in range(1, 3 if ambiguous else 2)]
++    facts = [{"code": "source_xml_fact", "path": path, "source_value": "50"} for path in paths]
++    warnings = [{**WARNING, "reason": "repeated_reported_severance_same_parent",
++                 "component": None, "paths": paths}] if ambiguous else []
++    products, batch = response_fixture()
++    products[0]["components"] = {"a": "50.00"}
++    products[0]["reported_severance_total"] = "50.00"
++    products[0]["reconciliation"] = {"severance_discrepancy": "0.00"}
++    items = [LEGACY, *facts, *warnings]
++    products[0]["source_history"][0]["diagnostics"] = deepcopy(items)
++    batch[0]["diagnostics"] = deepcopy(items)
++    before = deepcopy((products, batch))
++    compact = compact_batch_diagnostics(products, batch)
++    assert exception_files(batch) == exception_files(compact) == (["synthetic.xml"] if ambiguous else [])
++    assert compact[0]["diagnostics"] == [LEGACY, *([SHORT_WARNING] if ambiguous else [])]
++    assert (products, batch) == before
++    serialized = json.dumps({"products": products, "diagnostics": compact})
++    for detail in [*facts, *warnings]:
++        assert serialized.count(json.dumps(detail)) == 1
++    assert not any(path in json.dumps(compact) for path in paths)
++    # Old replay with no identical persisted evidence retains the full warning.
++    products[0]["source_history"][0]["diagnostics"] = [LEGACY]
++    assert compact_batch_diagnostics(products, batch) == batch
++
++
+ NOW = datetime(2026, 12, 6, tzinfo=timezone.utc)
+ BINDING = Binding(1, "synthetic-product", "synthetic-component", "synthetic-source",
+                   1, hashlib.sha256(b"synthetic-balance-100.00").hexdigest())
+diff --git a/backend/tests/test_c03b_source_evidence.py b/backend/tests/test_c03b_source_evidence.py
+index c6dd433..01c6f46 100644
+--- a/backend/tests/test_c03b_source_evidence.py
++++ b/backend/tests/test_c03b_source_evidence.py
+@@ -155,6 +155,7 @@ def test_persisted_evidence_and_financial_response_preserve_existing_contract(en
+     from app.services.pension_product_import_service import import_source_batch
+ 
+     raw = xml(tag(CURRENT_REDEMPTION, 50) + tag(CURRENT_BALANCE, 50), tag(TOTAL, 100))
++    short_warning = {"code": "severance_source_ambiguity", "unresolved": True}
+     with Session(engine) as db, db.begin():
+         result = import_source_batch(db, 1, [("synthetic.xml", raw)], "test")
+         product = result["products"][0]
+@@ -164,7 +165,7 @@ def test_persisted_evidence_and_financial_response_preserve_existing_contract(en
+         assert product["reconciliation"]["severance_discrepancy"] == "0.00"
+         diagnostics = product["source_history"][0]["diagnostics"]
+         legacy = [d for d in diagnostics if d["code"] not in {"source_xml_fact", "severance_source_ambiguity"}]
+-        assert result["diagnostics"][0]["diagnostics"] == legacy
++        assert result["diagnostics"][0]["diagnostics"] == [*legacy, short_warning]
+         assert any(d["code"] == "source_xml_fact" for d in diagnostics)
+         link = db.scalar(select(PensionProductSourceLink))
+         assert link.raw_content == raw and link.diagnostics == diagnostics
+@@ -173,7 +174,7 @@ def test_persisted_evidence_and_financial_response_preserve_existing_contract(en
+         retry = import_source_batch(db, 1, [("synthetic.xml", raw)], "test")
+         assert retry["products"][0]["source_history"] == product["source_history"]
+         assert retry["products"][0]["reconciliation"] == product["reconciliation"]
+-        assert retry["diagnostics"][0]["diagnostics"] == legacy
++        assert retry["diagnostics"][0]["diagnostics"] == [*legacy, short_warning]
+         from app.services.pension_product_service import get_product, product_response
+         detail = product_response(db, get_product(db, 1, product["product_id"]))
+         assert detail["source_history"] == product["source_history"]
+@@ -206,3 +207,48 @@ def test_conflicting_repeated_total_same_parent_still_rejected(nested):
+     with pytest.raises(PensionProductError) as failure:
+         parsed(xml(tag(CURRENT_REDEMPTION, 50), totals))
+     assert failure.value.code == "AMBIGUOUS_SOURCE_FACT"
++
++
++@pytest.mark.parametrize("nested", [False, True])
++@pytest.mark.parametrize("ambiguous", [False, True])
++def test_intake_exception_survives_compaction_without_legacy_exception(engine, nested, ambiguous):
++    import json
++    from sqlalchemy.orm import Session
++    from app.services.pension_product_import_service import import_source_batch
++    from test_c03b_540_isolated import exception_files, SHORT_WARNING
++
++    totals = tag(TOTAL, 50) * (2 if ambiguous else 1)
++    if nested:
++        totals = "<NesilutTag>" + totals + "</NesilutTag>"
++    raw = xml(tag(CURRENT_REDEMPTION, 50), totals)
++    filename = "synthetic.xml"
++    with Session(engine) as db, db.begin():
++        result = import_source_batch(db, 1, [(filename, raw)], "test")
++        product = result["products"][0]
++        assert product["components"][COMPONENT_CODES[0]] == "50.00"
++        assert product["reported_severance_total"] == "50.00"
++        assert product["reconciliation"]["severance_discrepancy"] == "0.00"
++        history = product["source_history"][0]["diagnostics"]
++        legacy = [d for d in history if d["code"] not in {"source_xml_fact", "severance_source_ambiguity"}]
++        assert exception_files([{"filename": filename, "diagnostics": legacy}]) == []
++        warnings = [d for d in history if d["code"] == "severance_source_ambiguity"]
++        assert len(warnings) == int(ambiguous)
++        if ambiguous:
++            assert warnings[0]["reason"] == "repeated_reported_severance_same_parent"
++            assert len(warnings[0]["paths"]) == 2
++        # The new warning may occur before later detailed facts; all legacy
++        # diagnostics retain their original order and values.
++        batch = result["diagnostics"][0]["diagnostics"]
++        assert batch == [*legacy, *([SHORT_WARNING] if ambiguous else [])]
++        assert exception_files(result["diagnostics"]) == ([filename] if ambiguous else [])
++        serialized = json.dumps(result, sort_keys=True)
++        for item in history:
++            if item["code"] in {"source_xml_fact", "severance_source_ambiguity"}:
++                assert serialized.count(json.dumps(item, sort_keys=True)) == 1
++        if ambiguous:
++            assert not any(path in json.dumps(batch) for path in warnings[0]["paths"])
++    with Session(engine) as db, db.begin():
++        retry = import_source_batch(db, 1, [(filename, raw)], "test")
++        assert retry["diagnostics"] == result["diagnostics"]
++        assert retry["products"][0]["source_history"] == product["source_history"]
++        assert retry["products"][0]["reconciliation"] == product["reconciliation"]

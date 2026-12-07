@@ -25,7 +25,8 @@ jobs:
       - name: Prepare local tooling
         run: |
           test -x /usr/lib/postgresql/16/bin/initdb || { sudo apt-get update -q; sudo apt-get install -y postgresql-16; }
-          python -m pip install --disable-pip-version-check -r baseline/backend/requirements.txt
+          python -m pip install --disable-pip-version-check -r baseline/backend/requirements.txt 'psycopg[binary]==3.2.13'
+          python -c "import psycopg; print('PG test driver:', psycopg.__version__)"
       - name: Apply reviewed patches, run upgrade and integration tests
         run: |
           set -euo pipefail

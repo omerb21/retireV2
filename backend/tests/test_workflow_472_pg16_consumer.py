@@ -74,7 +74,28 @@ def test_real_pg16_unified_workflow_consumer_version_month_and_no_source_writes(
     assert source_state() == before
 
 
-def test_b07_batched_import_response_on_pg16(pg16):
+@pytest.fixture
+def evolved_import_schema(pg16):
+    """Use the accepted additive schema on this disposable test fixture only."""
+    from sqlalchemy import event, text
+    from app.services.c03b_551a_schema import install
+
+    _factory, scoped = pg16
+    schema = scoped.get_execution_options()["schema_translate_map"][None]
+    with scoped.begin() as connection:
+        connection.execute(text(f'SET LOCAL search_path TO "{schema}", pg_catalog'))
+        install(connection)
+    def set_schema(session, transaction, connection):
+        connection.execute(text(f'SET LOCAL search_path TO "{schema}", pg_catalog'))
+    event.listen(_factory, "after_begin", set_schema)
+    try:
+        yield pg16
+    finally:
+        event.remove(_factory, "after_begin", set_schema)
+
+
+def test_b07_batched_import_response_on_pg16(evolved_import_schema):
+    pg16 = evolved_import_schema
     from sqlalchemy import event, text
 
     from app.models.pension_product import PensionProductAuditEvent, PensionProductSourceLink
@@ -109,9 +130,16 @@ def test_b07_batched_import_response_on_pg16(pg16):
     finally:
         event.remove(scoped, "before_cursor_execute", record_intake)
     # Count driver execution calls for the whole fresh import, not only its response.
+    evidence_inserts = [sql for sql in intake_statements if sql.startswith(
+        "INSERT INTO c03b_component_source_versions"
+    )]
+    assert len(evidence_inserts) == 1
     assert 0 < len(intake_statements) <= 25, len(intake_statements)
     print(f"B-07 fresh import, 6 files and 12 accounts: {len(intake_statements)} driver calls")
     with factory() as db:
+        assert db.scalar(text(
+            "SELECT count(*) FROM c03b_component_source_versions WHERE client_id=7"
+        )) == 60
         assert result["product_count"] == 12
         products = [db.get(PensionProduct, item["product_id"]) for item in result["products"]]
         assert result["products"] == [product_response(db, product) for product in products]
@@ -149,7 +177,8 @@ def test_b07_batched_import_response_on_pg16(pg16):
 
 
 @pytest.fixture
-def pg16_import_factory(pg16):
+def pg16_import_factory(evolved_import_schema):
+    pg16 = evolved_import_schema
     from sqlalchemy import text
     from app.models.pension_product import PensionProductAuditEvent, PensionProductSourceLink
 

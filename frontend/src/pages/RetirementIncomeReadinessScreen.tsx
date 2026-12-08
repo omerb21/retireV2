@@ -130,8 +130,16 @@ function Workspace({clientId}: {clientId: number}) {
       const nextTarget = await readTarget(clientId, signal);
       const nextSourceBases = await readSourceBases(clientId, signal);
       if (!generationGuard.generationPolicy.isCurrent(active, generation.current)) return false;
-      if (!Array.isArray(nextSourceBases.source_basis_entries)) throw new Error("SOURCE_BASES_INVALID");
-      setContext(nextContext); setTarget(nextTarget); setSourceBases(nextSourceBases);
+      const collection = nextSourceBases?.schema_version === "CRTISBA_COLLECTION_RESULT_V1" &&
+        Array.isArray(nextSourceBases.source_basis_entries) ? nextSourceBases : null;
+      const needsTarget = !nextTarget.target_ready &&
+        nextSourceBases?.schema_version === "CRTISBA_BLOCK_NO_RESULT_V1" &&
+        nextSourceBases.result_state === "block_no_result" &&
+        nextSourceBases.operation === "READ" && nextSourceBases.source_id === null &&
+        nextSourceBases.failure_stage === "retirement_target" &&
+        nextSourceBases.failure_detail_code === "CRTISBA_RETIREMENT_TARGET_NOT_READY";
+      if (!collection && !needsTarget) throw new Error("SOURCE_BASES_INVALID");
+      setContext(nextContext); setTarget(nextTarget); setSourceBases(collection);
       if (nextTarget.target) {
         setAmount(nextTarget.target.monthly_amount); setIncomeBasis(nextTarget.target.income_basis as "GROSS" | "NET");
         setPriceBasis(nextTarget.target.price_basis as typeof priceBasis); setReferenceDate(nextTarget.target.price_reference_date ?? "");
@@ -230,7 +238,7 @@ function Workspace({clientId}: {clientId: number}) {
           <button disabled={busy || !context.retirement_target_date} type="submit">אישור מפורש של היעד</button></form>
         <button disabled={busy || !target.target_ready || !sourceBases} onClick={() => void compare()}>בדיקת בסיסי ההשוואה</button></section>
       <section><h2>החלטות בסיס למקורות הכנסה</h2>
-        {!sourceBases ? <p>טוען החלטות מקור…</p> : sourceBases.source_basis_entries.length === 0 ? <p>לא נמצאו מקורות הכנסה להחלטת בסיס.</p> :
+        {!sourceBases ? <p>{target.target_ready ? "טוען החלטות מקור…" : "החלטות מקור יוצגו אחרי אישור יעד הכנסה תקף."}</p> : sourceBases.source_basis_entries.length === 0 ? <p>לא נמצאו מקורות הכנסה להחלטת בסיס.</p> :
           sourceBases.source_basis_entries.map(entry => <SourceBasisEditor
             key={`${entry.source_id}:${entry.decision_version}:${entry.decision_fingerprint}`}
             entry={entry} planningFingerprint={sourceBases.planning_calculation_input_fingerprint}

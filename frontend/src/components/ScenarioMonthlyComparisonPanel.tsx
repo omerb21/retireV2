@@ -12,6 +12,7 @@ const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const AMOUNT = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 
 const blockerText: Record<string, string> = {
+  RIT_RETIREMENT_TARGET_NOT_READY: "לא נמצא יעד הכנסה תקף.",
   STAGE6_COMPARISON_SCENARIO_A_INCOMPLETE: "חלופה א׳ אינה מלאה בחודש זה.",
   STAGE6_COMPARISON_SCENARIO_B_INCOMPLETE: "חלופה ב׳ אינה מלאה בחודש זה.",
   STAGE6_COMPARISON_NET_TARGET_NOT_COMPARABLE: "יעד ההכנסה הוא נטו ולכן אינו בר־השוואה לתזרים ברוטו.",
@@ -266,7 +267,7 @@ export function ScenarioMonthlyComparisonPanel({ clientId, scenarios }: Props) {
               : "תקין"}</td>
         </tr>)}</tbody>
       </table></div>
-      <p>יעד: {result.target.monthly_amount_ils ?? "לא זמין"} ₪; בסיס {result.target.price_basis ?? "לא ידוע"}; מועד יעד {formatIsoDate(result.target.retirement_target_date) || "לא ידוע"}.</p>
+      <p>יעד: {result.target.monthly_amount_ils == null ? "לא זמין" : `${result.target.monthly_amount_ils} ₪`}; בסיס {result.target.price_basis ?? "לא ידוע"}; מועד יעד {formatIsoDate(result.target.retirement_target_date) || "לא ידוע"}.</p>
       <details><summary>בסיסי מחירים ומועדי ייחוס של מקורות ההכנסה</summary>
         {([result.scenario_a, result.scenario_b] as const).map((scenario, index) =>
           <section key={scenario.scenario_id}><h4>חלופה {index === 0 ? "א׳" : "ב׳"}</h4><ul>

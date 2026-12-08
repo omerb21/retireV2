@@ -1038,7 +1038,9 @@ def write(db: Session, client_id: int, source_id: str, command: _Command, actor:
         _source_row, actual_kind = _lock_source(db, client_id, source_id)
         if actual_kind != command.source_kind:
             raise CRTISBAError("CRTISBA_SOURCE_KIND_MISMATCH", 409, ["/source_kind"])
-        latest = db.scalar(select(Decision).where(Decision.client_id == client_id, Decision.source_kind == actual_kind, Decision.source_id == source_id).order_by(desc(Decision.decision_version)).limit(1).with_for_update())
+        # The source row lock above serializes this source's writers. Its
+        # decision history is append-only and readable without an update lock.
+        latest = db.scalar(select(Decision).where(Decision.client_id == client_id, Decision.source_kind == actual_kind, Decision.source_id == source_id).order_by(desc(Decision.decision_version)).limit(1))
         blocked, snapshot = _derive_snapshot(db, client_id, command.operation, source_id)
         if blocked:
             _rollback(db)

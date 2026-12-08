@@ -733,3 +733,40 @@ test("late unknown-outcome refresh from client A cannot alter client B authority
   expect(screen.queryByRole("heading", {name: "income:7"})).not.toBeInTheDocument();
   expect(screen.getByRole("heading", {name: "income:8"})).toBeInTheDocument();
 });
+
+test("allows the initial target to be confirmed when source bases require that target", async () => {
+  const initialTarget = {...target, target:null, authority:null, blockers:["MISSING"], target_ready:false, target_readiness_state:"NOT_READY"};
+  const missingTarget = {
+    schema_version:"CRTISBA_BLOCK_NO_RESULT_V1", result_state:"block_no_result", client_id:7,
+    operation:"READ", source_id:null, failure_stage:"retirement_target", failure_detail_code:"CRTISBA_RETIREMENT_TARGET_NOT_READY",
+  };
+  const fetcher = vi.fn()
+    .mockImplementationOnce(() => response(context))
+    .mockImplementationOnce(() => response(initialTarget))
+    .mockImplementationOnce(() => response(target))
+    .mockImplementationOnce(() => response(context))
+    .mockImplementationOnce(() => response(target));
+  const readSources = vi.fn().mockImplementationOnce(() => response(missingTarget))
+    .mockImplementationOnce(() => response(sourceCollection([sourceEntry()])));
+  stubDynamicSourceFetch(fetcher, readSources);
+  renderScreen();
+  const amount = await screen.findByLabelText("סכום חודשי");
+  expect(screen.getByRole("button",{name:"בדיקת בסיסי ההשוואה"})).toBeDisabled();
+  expect(screen.queryByRole("button",{name:/שמירת החלטת בסיס/})).not.toBeInTheDocument();
+  fireEvent.change(amount,{target:{value:"1300"}});
+  fireEvent.click(screen.getByRole("button",{name:"אישור מפורש של היעד"}));
+  await waitFor(() => expect(screen.getByRole("button",{name:"בדיקת בסיסי ההשוואה"})).toBeEnabled());
+  expect(JSON.parse(fetcher.mock.calls[2][1].body)).toMatchObject({expected_record_version:0,monthly_amount:"1300",income_basis:"GROSS"});
+  expect(readSources).toHaveBeenCalledTimes(2);
+});
+
+test("does not accept a missing-target source block when the target claims readiness", async () => {
+  const fetcher = vi.fn().mockImplementationOnce(() => response(context)).mockImplementationOnce(() => response(target));
+  stubDynamicSourceFetch(fetcher, () => response({
+    schema_version:"CRTISBA_BLOCK_NO_RESULT_V1", result_state:"block_no_result", client_id:7,
+    operation:"READ", source_id:null, failure_stage:"retirement_target", failure_detail_code:"CRTISBA_RETIREMENT_TARGET_NOT_READY",
+  }));
+  renderScreen();
+  expect(await screen.findByRole("alert")).toHaveTextContent("טעינת מצב המוכנות נכשלה");
+  expect(screen.queryByLabelText("סכום חודשי")).not.toBeInTheDocument();
+});

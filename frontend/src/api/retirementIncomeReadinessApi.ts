@@ -126,6 +126,16 @@ export interface SourceBasisCollection {
   result_fingerprint: string;
 }
 
+export interface SourceBasisBlocked {
+  schema_version: "CRTISBA_BLOCK_NO_RESULT_V1";
+  result_state: "block_no_result";
+  client_id: number;
+  source_id: string | null;
+  operation: string;
+  failure_stage: string;
+  failure_detail_code: string;
+}
+
 type SourceBasisCas = {
   source_kind: "PENSION" | "RECURRING_INCOME";
   expected_decision_version: number;
@@ -159,7 +169,7 @@ export const readContext = (clientId: number, signal?: AbortSignal) => call<Read
 export const readTarget = (clientId: number, signal?: AbortSignal) => call<TargetResult>(clientId, "/target", {signal});
 export const confirmTarget = (clientId: number, body: unknown, signal?: AbortSignal) => call<TargetResult>(clientId, "/target", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal});
 export const compareIncome = (clientId: number, body: unknown, signal?: AbortSignal) => call<ComparisonResult>(clientId, "/comparison", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal});
-export const readSourceBases = (clientId: number, signal?: AbortSignal) => call<SourceBasisCollection>(clientId, "/source-bases", {signal});
+export const readSourceBases = (clientId: number, signal?: AbortSignal) => call<SourceBasisCollection | SourceBasisBlocked>(clientId, "/source-bases", {signal});
 export const saveSourceBasis = (clientId: number, sourceId: string, body: SourceBasisCommand, signal?: AbortSignal) =>
   call<unknown>(clientId, `/source-bases/${encodeURIComponent(sourceId)}`, {
     method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), signal,

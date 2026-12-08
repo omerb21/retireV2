@@ -139,6 +139,11 @@ def execute(db: Session, client_id, request, actor):
     if old is not None:
         return old
     product, groups, skipped = _preflight(db, client_id, request)
+    if request.destination_type == "pension" and any(
+        group["coefficient"]["fallback_used"] for group in groups
+    ):
+        fail("PENSION_COEFFICIENT_NOT_VERIFIED",
+             "לא נמצא מקדם קצבה מתאים. ניתן לראות אומדן, אך אי אפשר לשמור את ההמרה על בסיס מקדם ברירת מחדל.")
     batch_id = uuid4().hex
     db.execute(batches.insert().values(batch_id=batch_id, client_id=client_id, source_product_id=product.product_id,
         destination_type=request.destination_type, matrix_version=MATRIX_VERSION, idempotency_key=request.idempotency_key,

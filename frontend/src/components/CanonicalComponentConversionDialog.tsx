@@ -16,11 +16,13 @@ export function CanonicalComponentConversionDialog({ clientId, productId, versio
   const [confirmed, setConfirmed] = useState<ConversionRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const displayOnly = confirmed?.destination_type === "pension"
+    && Boolean(preview?.groups.some(group => group.coefficient?.fallback_used !== false));
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const invalidate = () => { setPreview(null); setConfirmed(null); setError(null); };
   async function calculate(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError(null);
+    event.preventDefault(); invalidate(); setBusy(true);
     const body: ConversionRequest = { product_id: productId, expected_product_version: version, destination_type: destination,
       effective_date: effective, idempotency_key: crypto.randomUUID(), whole_product: !component,
       selections: component ? [{ component_id: component.component_id, component_code: component.component_code, amount: full ? null : amount }] : [],
@@ -37,7 +39,7 @@ export function CanonicalComponentConversionDialog({ clientId, productId, versio
     finally { if (alive.current) setBusy(false); }
   }
   async function execute() {
-    if (!confirmed) return;
+    if (!confirmed || !preview || displayOnly || busy) return;
     setBusy(true); setError(null);
     try { await executeConversion(clientId, confirmed); if (alive.current) await onDone(); }
     catch (error) { if (alive.current) setError(error instanceof Error ? error.message : "ההמרה לא הושלמה"); }
@@ -61,11 +63,11 @@ export function CanonicalComponentConversionDialog({ clientId, productId, versio
     {preview && <div aria-label="תוצאת ההמרה הצפויה">{preview.groups.map(group => <section key={group.tax_treatment}>
       <p>סכום יעד: <bdi>{group.amount}</bdi> — {taxLabel(group.tax_treatment)}</p>
       <ul>{group.allocations.map(item => <li key={item.component_id}>{item.component_code.replace(/_/g, " ")}: <bdi>{item.amount}</bdi>; יתרה לאחר המרה: <bdi>{item.after}</bdi></li>)}</ul>
-      {group.coefficient && <><p>מקדם קצבה: <bdi>{group.coefficient.annuity_factor}</bdi></p><p>קצבה חודשית לתצוגה: <bdi>{group.monthly_display_amount}</bdi></p>
+      {group.coefficient && <><p>{group.coefficient.fallback_used ? "מקדם לאומדן בלבד" : "מקדם קצבה"}: <bdi>{group.coefficient.annuity_factor}</bdi></p><p>קצבה חודשית לתצוגה: <bdi>{group.monthly_display_amount}</bdi></p>
         <p>מקור המקדם: {({ pension_fund_coefficient: "טבלת קרנות פנסיה", company_annuity_coefficient: "טבלת חברה ומסלול", policy_generation_coefficient: "טבלת דור פוליסה" }[group.coefficient.source] ?? "ברירת מחדל")}</p>
-        {group.coefficient.fallback_used && <p role="status">לא נמצא מקדם מתאים או שהחיפוש נכשל. נעשה שימוש במקדם ברירת מחדל 200.</p>}</>}
+        {group.coefficient.fallback_used && <p role="status">לא נמצא מקדם מתאים. מקדם ברירת מחדל 200 משמש לאומדן בלבד; לא ניתן לשמור את ההמרה.</p>}</>}
     </section>)}{!!preview.skipped.length && <><h5>רכיבים שלא יומרו</h5><ul>{preview.skipped.map(item => <li key={item.component_code}>{item.component_code.replace(/_/g, " ")} — היעד אינו מותר לרכיב</li>)}</ul></>}
-      <button disabled={busy} onClick={() => void execute()}>אישור המרה</button></div>}
+      <button disabled={busy || displayOnly} onClick={() => void execute()}>אישור המרה</button></div>}
     {error && <p role="alert">{error}</p>}<button disabled={busy} onClick={onClose}>סגירה</button>
   </section>;
 }

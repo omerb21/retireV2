@@ -162,6 +162,8 @@ def create_product(db: Session, client_id: int, request: ProductCreate, actor: s
     db.add_all([PensionProductComponent(component_id=uuid4().hex, product_id=product_id, component_code=code, balance=0) for code in COMPONENT_CODES])
     db.flush()
     audit(db, product, "create", actor)
+    from app.services.c03b_manual_source_versions import record_manual_source_versions
+    record_manual_source_versions(db, client_id, [product], "create_product")
     return product
 
 
@@ -185,7 +187,10 @@ def _update_locked(db: Session, client_id: int, product_id: str, request: Produc
 
 def update_product(db: Session, client_id: int, product_id: str, request: ProductUpdate, actor: str) -> PensionProduct:
     lock_client(db, client_id)
-    return _update_locked(db, client_id, product_id, request, actor)
+    product = _update_locked(db, client_id, product_id, request, actor)
+    from app.services.c03b_manual_source_versions import record_manual_source_versions
+    record_manual_source_versions(db, client_id, [product], "update_product")
+    return product
 
 
 def save_selected(db: Session, client_id: int, request: SaveSelected, actor: str) -> list[PensionProduct]:
@@ -196,7 +201,10 @@ def save_selected(db: Session, client_id: int, request: SaveSelected, actor: str
         product = get_product(db, client_id, item.product_id, locked=True)
         if product.version != item.expected_version:
             raise PensionProductError("STALE_PRODUCT_VERSION", "אחד המוצרים השתנה. השמירה לא בוצעה")
-    return [_update_locked(db, client_id, item.product_id, item, actor) for item in request.products]
+    products = [_update_locked(db, client_id, item.product_id, item, actor) for item in request.products]
+    from app.services.c03b_manual_source_versions import record_manual_source_versions
+    record_manual_source_versions(db, client_id, products, "save_selected")
+    return products
 
 
 def delete_product(db: Session, client_id: int, product_id: str, expected_version: int, actor: str) -> None:

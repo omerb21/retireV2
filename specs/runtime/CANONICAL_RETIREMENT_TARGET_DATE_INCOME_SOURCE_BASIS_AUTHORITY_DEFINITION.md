@@ -201,7 +201,11 @@ After strict DTO validation and before any authoritative query, write establishe
 2. locks the addressed source row `FOR UPDATE` in exactly one table:
    `recurring_income`, `canonical_manual_pension_sources`, or
    `canonical_pension_destinations`;
-3. locks the latest row in `retirement_target_date_income_source_basis_decisions` when present;
+3. reads the latest row in `retirement_target_date_income_source_basis_decisions` without
+   a row-locking clause, after locking the addressed source. That source lock serializes
+   the same source's writers; the history remains append-only under SELECT/INSERT grants.
+   The decision-version CAS and unique (client, source kind, source ID, version) constraint
+   remain mandatory. A stale version or a serialization conflict must not append another row;
 4. re-derives all authoritative Planning/source/amount/PTE/portfolio/RTISA identities in the same
    Session and transaction through non-owning internal functions;
 5. applies planning, source, amount, and decision CAS;
@@ -637,7 +641,8 @@ in the public body.
 Ordinary production-path tests must prove: both valid delegation decision kinds produce the exact
 RTISA valid code/state; the two exact unresolved/stale codes; ordinary future/ended excluded state;
 pristine Session rejection; SERIALIZABLE is established before the first authoritative statement;
-each of the three exact source-table locks; latest-decision lock; non-owning nested derivation;
+each of the three exact source-table locks; latest-decision read after the source lock,
+without an update lock or other row-locking clause on the history; non-owning nested derivation;
 addressed and unrelated Planning races; observed source version in failures; every schema literal,
 key/type/null rule; recurring SHA version; Decimal/date/golden fingerprints; every named constraint
 mapping; `CRTISBA_SOURCE_NOT_CURRENT`; all known/uncertain commit classes; connection loss before

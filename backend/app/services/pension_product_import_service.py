@@ -242,6 +242,164 @@ def _v1_role_fallback(yitrot, balances, diagnostics):
                 balances[component] = balances.get(component, Decimal("0.00")) + amount
 
 
+
+def _severance_xml_evidence(root, node, parents, yitrot, product_type, diagnostics):
+    """Trace the existing scans; never supply or normalize an amount for mapping.
+
+    Indexed paths use normalized XML local names and one-based same-tag sibling
+    indices. An absent field has no actual XML path, only its searched scope.
+    """
+    indices = {}
+    paths = {root: f"/{root.tag}[1]"}
+
+    def path(element):
+        if element not in paths:
+            chain = []
+            current = element
+            while current not in paths:
+                chain.append(current)
+                current = parents[current]
+            for child in reversed(chain):
+                parent = parents[child]
+                if child not in indices:
+                    counts = {}
+                    for sibling in parent:
+                        counts[sibling.tag] = counts.get(sibling.tag, 0) + 1
+                        indices[sibling] = counts[sibling.tag]
+                paths[child] = f"{paths[parent]}/{child.tag}[{indices[child]}]"
+        return paths[element]
+
+    # Only an explicit, unique file-header assertion; no inference from tag
+    # names, namespace, a workbook version, or the installed parser.
+    versions = root.findall("./KoteretKovetz/MISPAR-GIRSAT-XML")
+    version = None
+    version_path = None
+    if len(versions) == 1 and (versions[0].text or "").strip():
+        version = versions[0].text.strip()
+        version_path = path(versions[0])
+
+    def fact(element, tag, component, metric, scope, selector, *, contributes=False):
+        raw_value = element.text if element is not None else None
+        if element is None:
+            presence = "missing"
+        elif not (raw_value or "").strip():
+            presence = "empty"
+        else:
+            # Some informational fields were never parsed as money before.
+            # Diagnostic classification must not introduce a validation failure.
+            try:
+                zero = Decimal(raw_value.strip().replace(",", "")) == 0
+            except (ValueError, ArithmeticError):
+                zero = False
+            presence = "explicit_zero" if zero else "value"
+        entry = {
+            "code": "source_xml_fact",
+            "tag": tag,
+            "path": path(element) if element is not None else None,
+            "scope_path": path(scope),
+            "selector": selector,
+            "source_value": raw_value,
+            "presence": presence,
+            "product_type": product_type,
+            "component": component,
+            "metric_kind": metric,
+            "interface_version": version,
+            "interface_version_path": version_path,
+            "contributes_to_component": contributes,
+        }
+        diagnostics.append(entry)
+        return entry
+
+    contributors = {}
+    # Trace exactly the descendant scan used by SEVERANCE_TAGS, including
+    # repeated tags in different branches. Do not infer overlap from equality.
+    for tag, component in SEVERANCE_TAGS.items():
+        occurrences = list(node.iter(tag))
+        metric = "redemption_value" if tag.startswith("ERECH-PIDION-") else (
+            "accumulated_severance" if tag.startswith("TZVIRAT-") else "severance_balance"
+        )
+        for element in occurrences or [None]:
+            contributes = element is not None and bool((element.text or "").strip())
+            entry = fact(element, tag, component, metric, node, f".//{tag}", contributes=contributes)
+            if contributes:
+                contributors.setdefault(component, []).append(entry["path"])
+
+    # Known informational severance fields remain unmapped. No subset rule is
+    # inferred, even when the value equals a mapped amount.
+    for tag in (
+        "ERECH-PIDION-MARKIV-PITZUIM-LEMAS-NOCHECHI",
+        "ERECH-PIDION-PITZUIM-MAAVIDIM-KODMIM-RETZEF-ZEHUYUT",
+        "ERECH-PIDION-PITZUIM-LEHON-MAAVIDIM-KODMIM",
+        "TZVIRAT-PITZUIM-31-12-1999-LEKITZBA",
+    ):
+        for element in node.iter(tag):
+            fact(element, tag, None, "unmapped_severance_measure", node, f".//{tag}")
+
+    # These are the exact two selectors used by reported_severance_total.
+    total_paths = {"direct": [], "nesilut": []}
+    if not yitrot:
+        for prefix in ("./PirteiTaktziv/BlockItrot/Yitrot", "./BlockItrot/Yitrot"):
+            for suffix in ("/YITRAT-PITZUIM", "/NesilutTag/YITRAT-PITZUIM"):
+                fact(None, "YITRAT-PITZUIM", None, "reported_severance_total", node, prefix + suffix)
+            for tag, metric in (
+                ("TOTAL-CHISACHON-MTZBR", "reported_accumulated_savings"),
+                ("TOTAL-ERKEI-PIDION", "reported_redemption_value"),
+            ):
+                fact(None, tag, None, metric, node, prefix + "/PerutYitrot/" + tag)
+    for current in yitrot:
+        scopes = [("direct", current), *(
+            ("nesilut", row) for row in current.findall("./NesilutTag")
+        )]
+        if len(scopes) == 1:
+            fact(None, "YITRAT-PITZUIM", None, "reported_severance_total",
+                 current, "./NesilutTag/YITRAT-PITZUIM")
+        for family, scope in scopes:
+            selector = "./YITRAT-PITZUIM"
+            occurrences = scope.findall(selector)
+            if len(occurrences) > 1:
+                diagnostics.append({
+                    "code": "severance_source_ambiguity",
+                    "reason": "repeated_reported_severance_same_parent",
+                    "component": None,
+                    "paths": [path(element) for element in occurrences],
+                    "unresolved": True,
+                })
+            for element in occurrences or [None]:
+                entry = fact(element, "YITRAT-PITZUIM", None, "reported_severance_total", scope, selector)
+                if element is not None:
+                    total_paths[family].append(entry["path"])
+        # Existing C-03A selection and aggregation are untouched; record the
+        # individual source occurrences for the reported account total only.
+        for row in current.findall("./PerutYitrot") or [None]:
+            for tag, metric in (
+                ("TOTAL-CHISACHON-MTZBR", "reported_accumulated_savings"),
+                ("TOTAL-ERKEI-PIDION", "reported_redemption_value"),
+            ):
+                if row is None:
+                    fact(None, tag, None, metric, current, f"./PerutYitrot/{tag}")
+                else:
+                    for element in row.findall(f"./{tag}") or [None]:
+                        fact(element, tag, None, metric, row, f"./{tag}")
+
+    for component, occurrence_paths in contributors.items():
+        if len(occurrence_paths) > 1:
+            diagnostics.append({
+                "code": "severance_source_ambiguity",
+                "reason": "multiple_component_contributors",
+                "component": component,
+                "paths": occurrence_paths,
+                "unresolved": True,
+            })
+    if all(total_paths.values()):
+        diagnostics.append({
+            "code": "severance_source_ambiguity",
+            "reason": "multiple_reported_severance_paths",
+            "component": None,
+            "paths": total_paths["direct"] + total_paths["nesilut"],
+            "unresolved": True,
+        })
+
+
 def _parse_source(raw: bytes) -> list[dict]:
     if not raw or len(raw) > 26_214_400:
         raise PensionProductError("INVALID_SOURCE_SIZE", "גודל קובץ המקור אינו תקין", 422)
@@ -331,6 +489,7 @@ def _parse_source(raw: bytes) -> list[dict]:
             raise PensionProductError("AMBIGUOUS_SOURCE_FACT", "פרטי המקור אינם חד־משמעיים", 422)
         # Raw source is retained in full; enumerate non-authoritative fields too.
         diagnostics.append({"code": "source_fields", "fields": [{"tag": child.tag, "value": child.text.strip()} for child in node.iter() if not len(child) and child.text and child.text.strip()]})
+        _severance_xml_evidence(root, node, parents, yitrot, product_type, diagnostics)
         results.append({"identity": identity, "metadata": metadata, "components": {code: exact_money(value) for code, value in balances.items()}, "diagnostics": diagnostics})
     if len({item["identity"] for item in results}) != len(results):
         raise PensionProductError("DUPLICATE_SOURCE_ACCOUNT", "הקובץ מכיל סמכויות מתחרות לאותו חשבון", 422)
@@ -591,6 +750,8 @@ def _import_source_links(client_id, product, account, batch_identity):
 
 def import_source_batch(db: Session, client_id: int, files: list[tuple[str, bytes]], actor: str) -> dict:
     """The sole professional import engine; caller owns the single transaction."""
+    from app.services.c03b_import_source_versions import record_import_source_versions
+
     timings: dict[str, float] = {}
     batch_identity, accounts, diagnostics = _prepare_batch(files, timings)
     persistence_started = perf_counter()
@@ -601,8 +762,10 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
         or_(PensionProductSourceLink.checksum.in_(checksums), PensionProductSourceLink.batch_identity == batch_identity),
     )))
     def response(products):
+        from app.services.c03b_import_response import compact_batch_diagnostics
+        serialized = import_product_responses(db, client_id, products)
         return {"batch_identity": batch_identity, "file_count": len(files), "product_count": len(products),
-                "products": import_product_responses(db, client_id, products), "diagnostics": diagnostics,
+                "products": serialized, "diagnostics": compact_batch_diagnostics(serialized, diagnostics),
                 "timings_ms": {**timings, "database_phase_ms": round(
                     (perf_counter() - persistence_started) * 1000, 2)}}
     if previous:
@@ -637,10 +800,14 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
             db.add_all(_import_components(product, account))
         db.flush()
         snapshots = import_product_responses(db, client_id, products)
+        linked = []
         for account, product, snapshot in zip(accounts, products, snapshots, strict=True):
             _record_product_audit(db, product, "import", actor, snapshot)
-            db.add_all(_import_source_links(client_id, product, account, batch_identity))
+            links = _import_source_links(client_id, product, account, batch_identity)
+            db.add_all(links)
+            linked.append((product, links))
         db.flush()
+        record_import_source_versions(db, client_id, batch_identity, linked)
         return response(products)
 
     plan = []
@@ -666,7 +833,9 @@ def import_source_batch(db: Session, client_id: int, files: list[tuple[str, byte
             db.add_all(_import_components(product, account))
             db.flush()
             audit(db, product, "import", actor)
-        db.add_all(_import_source_links(client_id, product, account, batch_identity))
+        links = _import_source_links(client_id, product, account, batch_identity)
+        db.add_all(links)
         db.flush()
+        record_import_source_versions(db, client_id, batch_identity, [(product, links)])
         products.append(product)
     return response(products)

@@ -175,8 +175,15 @@ def test_postgresql_migration_trigger_privileges_transactions_and_concurrency(po
         finally:
             event.remove(engine, "before_cursor_execute", capture)
         assert written["decision_version"] == 1
-        assert any("FOR UPDATE" in item and "RECURRING_INCOME" in item for item in statements)
-        assert any("FOR UPDATE" in item and subject.Decision.__tablename__.upper() in item for item in statements)
+        source_lock = next(i for i, item in enumerate(statements)
+                           if "FOR UPDATE" in item and "RECURRING_INCOME" in item)
+        history_reads = [(i, item) for i, item in enumerate(statements)
+                         if item.lstrip().startswith("SELECT") and subject.Decision.__tablename__.upper() in item]
+        assert any(i > source_lock and "ORDER BY" in item and "LIMIT" in item
+                   for i, item in history_reads)
+        assert all(not any(clause in item for clause in
+                           ("FOR UPDATE", "FOR NO KEY UPDATE", "FOR SHARE", "FOR KEY SHARE"))
+                   for _, item in history_reads)
         with engine.connect() as connection:
             row = connection.execute(text(f"SELECT decision_actor, decided_at FROM {subject.Decision.__tablename__}" )).one()
             assert row.decision_actor == "trusted:professional" and row.decided_at is not None
@@ -301,10 +308,13 @@ def test_postgresql_migration_trigger_privileges_transactions_and_concurrency(po
                 return exc.code
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = list(pool.map(append, ["actor:a", "actor:b"]))
-        assert 2 in outcomes
+        assert outcomes.count(2) == 1, outcomes
         assert any(item in {"CRTISBA_DECISION_VERSION_CONFLICT", "CRTISBA_SERIALIZATION_FAILURE"} for item in outcomes), outcomes
         with engine.connect() as connection:
-            assert connection.scalar(text(f"SELECT count(*) FROM {subject.Decision.__tablename__}")) == 2
+            versions = connection.scalars(text(
+                f"SELECT decision_version FROM {subject.Decision.__tablename__} ORDER BY decision_version"
+            )).all()
+            assert versions == [1, 2]
 
         # All three polymorphic source-lock targets are exercised against real
         # PostgreSQL and must emit FOR UPDATE on the addressed table.

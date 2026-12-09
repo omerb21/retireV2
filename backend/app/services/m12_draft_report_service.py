@@ -19,6 +19,8 @@ from app.services.scenario_specific_assumptions_service import _previous as _sce
 from app.services.m12_fixation_summary import saved_pension_summary, fixation_display
 
 
+_NO_BOUND_RESULTS_WARNING = "אין תוצאות חישוב עדכניות שמשויכות לחלופה המועדפת."
+
 def build_with_unified_financial_evidence(
     db: Session, client_id: int, *, month: str | None = None,
 ) -> dict:
@@ -178,7 +180,7 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
     # The first-stage warning says that no computed scenario results are shown.
     # It is no longer accurate when the verified 415 appendix was attached.
     out["warnings"] = [warning for warning in out["warnings"]
-                       if not warning.startswith("אין שיוך מאומת לחלופה של ריצות M09/M10")]
+                       if warning != _NO_BOUND_RESULTS_WARNING]
     out["draft"] = True
     out["warnings"].append(
         "תוצאות תכנון מאוחדות, שאינן אישור מוסדי או תוכנית פרישה סופית."
@@ -197,6 +199,44 @@ def _value(value):
     return value
 
 
+def _active_import_ambiguities(db: Session, client_id: int) -> set[str]:
+    """Carry the existing intake warning, without verifying/classifying money.
+
+    Match the latest recorded import version and its exact source link.
+    Edits/conversion/reversal are not import changes or proof. An earlier
+    upload superseded by a later import is history, and silence is not approval.
+    Query only ids; no raw XML or underlying diagnostic data reaches the draft.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        return set()
+    return set(db.scalars(text("""
+        SELECT DISTINCT p.product_id
+        FROM pension_products p
+        JOIN LATERAL (
+            SELECT max(t.product_version) AS import_version
+            FROM c03b_component_source_versions t
+            WHERE t.client_id = p.client_id AND t.product_id = p.product_id
+              AND t.product_version <= p.version
+              AND t.source_kind = 'xml' AND t.producer_kind = 'import_source_batch'
+        ) AS latest ON latest.import_version IS NOT NULL
+        JOIN c03b_component_source_versions v
+          ON (v.client_id, v.product_id, v.product_version) =
+             (p.client_id, p.product_id, latest.import_version)
+        CROSS JOIN LATERAL jsonb_array_elements(v.source_manifest) AS m(entry)
+        JOIN pension_product_source_links l
+          ON l.client_id = p.client_id AND l.product_id = p.product_id
+          AND l.source_link_id = (m.entry ->> 'source_link_id')
+          AND l.checksum = (m.entry ->> 'checksum')
+          AND l.batch_identity = v.producer_reference
+        WHERE p.client_id = :client
+          AND p.source_kind = 'imported'
+          AND v.source_kind = 'xml' AND v.producer_kind = 'import_source_batch'
+          AND v.provenance_state = 'unproven'
+          AND CAST(l.diagnostics AS jsonb) @> CAST(:warning AS jsonb)
+        """), {"client": client_id,
+                "warning": '[{"code":"severance_source_ambiguity","unresolved":true}]'}))
+
+
 def build(db: Session, client_id: int, *,
           displayed_pension_aliases: frozenset[str] = frozenset()) -> dict:
     client = db.get(Client, client_id)
@@ -205,6 +245,9 @@ def build(db: Session, client_id: int, *,
     products = list(db.scalars(select(PensionProduct).where(PensionProduct.client_id == client_id)
                                .order_by(PensionProduct.product_name, PensionProduct.product_id)))
     components_by_product = {p.product_id: [] for p in products}
+    active_ambiguity = _active_import_ambiguities(db, client_id) if any(
+        p.source_kind == "imported" for p in products
+    ) else set()
     if products:
         components = db.scalars(select(PensionProductComponent).where(
             PensionProductComponent.product_id.in_(components_by_product)
@@ -264,10 +307,10 @@ def build(db: Session, client_id: int, *,
     ))
     warnings = [
         "טיוטת תכנון בלבד. בחירת החלופה אינה מאשרת חישובים.",
-        "אין שיוך מאומת לחלופה של ריצות M09/M10 או תוצאות Stage 6. לא מוצגים תזרימים או תחזיות מחושבות.",
+        _NO_BOUND_RESULTS_WARNING,
     ]
     if not history:
-        warnings.append("לא נשמרה חלופה מועדפת ב-M11.")
+        warnings.append("לא נשמרה חלופה מועדפת.")
     elif outdated:
         warnings.append("החלופה המועדפת השתנתה, דורשת אימות מחדש או אינה פעילה.")
     if not products and not assets:
@@ -294,7 +337,10 @@ def build(db: Session, client_id: int, *,
             "reported_total": _value(p.reported_product_total),
             "components": components_by_product[p.product_id],
             "statement_date": _value(p.statement_date),
-            "verification": "דיווח מקור, אינו אישור חישוב",
+            "verification": (
+                "סיווג פיצויים בספק"
+                if p.product_id in active_ambiguity else "דיווח מקור, אינו אישור חישוב"
+            ),
         } for p in products],
         "capital_assets": [{
             "name": a.asset_description, "category": a.asset_category,

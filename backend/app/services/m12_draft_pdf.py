@@ -146,26 +146,29 @@ def render_pdf(doc: dict) -> bytes:
         section("יתרות רכיבים מדווחות - ללא חישוב יתרה מצרפית")
         table(["מוצר", "רכיב", "יתרת רכיב ₪"], component_rows)
     fixation = doc.get("fixation_summary")
-    if fixation and (fixation["saved_pensions"] or fixation["simulation"]
-                     or fixation["source_state"] == "UNAVAILABLE"):
-        section("סיכום קיבוע זכויות")
-        if fixation["source_state"] == "UNAVAILABLE":
-            story.append(_p("לא ניתן להציג את הקצבאות השמורות."))
-        if fixation["saved_pensions"]:
-            table(["קצבה שמורה", "מקור", "סכום חודשי", "תחילת קצבה"], [
-                [row["payer_name"], "המרת יתרה" if row["origin"] == "conversion" else "הזנה ידנית",
-                 _money(row["monthly_amount_ils"]), _date(row["start_date"])]
-                for row in fixation["saved_pensions"]
-            ])
+    if fixation:
+        pensions = fixation["saved_pensions"]
+        unavailable = fixation["source_state"] == "UNAVAILABLE"
         simulation = fixation["simulation"]
+        if pensions or unavailable:
+            section("קצבאות שמורות")
+            if unavailable:
+                story.append(_p("לא ניתן להציג את הקצבאות השמורות."))
+            if pensions:
+                table(["משלם הקצבה", "מקור", "סכום חודשי", "תחילת קצבה"], [
+                    [row["payer_name"], "המרת יתרה" if row["origin"] == "conversion" else "הזנה ידנית",
+                     _money(row["monthly_amount_ils"]), _date(row["start_date"])]
+                    for row in pensions
+                ])
+            if not simulation:
+                story.append(_p("לא חושב פטור לקצבה בטיוטה זו."))
         if simulation:
-            table(["תקרת פטור חודשית בסימולציה", "יתרת הון פטור", "שיעור הפטור מתקרת הקצבה המזכה"], [[
+            section("קיבוע זכויות: תוצאת סימולציה")
+            table(["תקרת פטור חודשית", "יתרת הון פטור", "שיעור הפטור מתקרת הקצבה המזכה"], [[
                 _money(simulation["monthly_exemption_ceiling_ils"]),
                 _money(simulation["remaining_exempt_capital_ils"]),
                 simulation["exemption_rate_percent"] + "%",
             ]])
-        else:
-            story.append(_p("לא חושב פטור לקצבה בטיוטה זו."))
     section("נכסי הון")
     table(["נכס","סוג","שווי ידוע ₪","מועד נתונים","אימות"],
           [[a["name"],_he(a["category"]),_money(a["value"]),_date(a["value_date"]),_he(a["verification"])]
@@ -206,14 +209,17 @@ def render_pdf(doc: dict) -> bytes:
             story.append(_p("הנחה ייחודית: " + assumption["title"] + " - " + assumption["value"]
                             + " (נימוק: " + assumption["rationale"] + ")"))
     if not doc["scenarios"]: story.append(_p("אין חלופות פעילות."))
-    section("השוואת חלופות - מצב תכנון בלבד")
-    table(["חלופה","החלטות שמורות","קצבה בתכנון","הון בתכנון","תוצאה כספית מאומתת"], [
-        [scenario["name"], str(len(scenario["decisions"])),
-         str(sum(1 for d in scenario["decisions"] if d["action"] == "pension")),
-         str(sum(1 for d in scenario["decisions"] if d["action"] == "capital_asset")),
-         "ראו נספח התוצאות אם צורף; אין להשוות ברוטו לנטו"]
-        for scenario in doc["scenarios"]
-    ])
+    if doc["scenarios"]:
+        section("השוואת החלטות תכנון בין החלופות")
+        story.append(_p("הטבלה מציגה מספר החלטות, לא סכומי קצבה או הון."))
+        table(["חלופה", "סה״כ החלטות", "מהן לקצבה", "מהן להון", "מהן להיוון"], [
+            [scenario["name"] + (preference_suffix if scenario["preferred"] else ""),
+             str(len(scenario["decisions"])),
+             str(sum(1 for d in scenario["decisions"] if d["action"] == "pension")),
+             str(sum(1 for d in scenario["decisions"] if d["action"] == "capital_asset")),
+             str(sum(1 for d in scenario["decisions"] if d["action"] == "capitalization_planned"))]
+            for scenario in doc["scenarios"]
+        ])
     unified = doc.get("unified_financial_results")
     if unified:
         section("תוצאות מאוחדות לחלופה - אומדן וראיות בלבד")

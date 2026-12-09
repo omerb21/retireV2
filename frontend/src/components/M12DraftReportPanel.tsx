@@ -172,21 +172,25 @@ export function M12DraftReportPanel({ clientId }: Props) {
               </table>
             </>}
         </section>
-        {fixation && (fixation.saved_pensions.length > 0 || exemption || fixation.source_state === "UNAVAILABLE") &&
-          <section><h2>סיכום קיבוע זכויות</h2>
+        {fixation && (fixation.saved_pensions.length > 0 || fixation.source_state === "UNAVAILABLE") &&
+          <section aria-labelledby="m12-saved-pensions"><h2 id="m12-saved-pensions">קצבאות שמורות</h2>
             {fixation.source_state === "UNAVAILABLE" && <p>לא ניתן להציג את הקצבאות השמורות.</p>}
             {fixation.saved_pensions.length > 0 &&
-              <table><thead><tr><th>קצבה שמורה</th><th>מקור</th><th>סכום חודשי</th><th>תחילת קצבה</th></tr></thead>
+              <table><thead><tr><th>משלם הקצבה</th><th>מקור</th><th>סכום חודשי</th><th>תחילת קצבה</th></tr></thead>
                 <tbody>{fixation.saved_pensions.map((row, i)=><tr key={i}>
                   <td>{cell(row.payer_name)}</td><td>{row.origin === "conversion" ? "המרת יתרה" : "הזנה ידנית"}</td>
                   <td>{amount(row.monthly_amount_ils)}</td><td>{date(row.start_date)}</td>
                 </tr>)}</tbody>
               </table>}
-            {exemption ? <dl>
-              <dt>תקרת פטור חודשית בסימולציה</dt><dd>{amount(exemption.monthly_exemption_ceiling_ils)}</dd>
+            {!exemption && <p>לא חושב פטור לקצבה בטיוטה זו.</p>}
+          </section>}
+        {exemption &&
+          <section aria-labelledby="m12-fixation-simulation"><h2 id="m12-fixation-simulation">קיבוע זכויות: תוצאת סימולציה</h2>
+            <dl>
+              <dt>תקרת פטור חודשית</dt><dd>{amount(exemption.monthly_exemption_ceiling_ils)}</dd>
               <dt>יתרת הון פטור</dt><dd>{amount(exemption.remaining_exempt_capital_ils)}</dd>
               <dt>שיעור הפטור מתקרת הקצבה המזכה</dt><dd>{exemption.exemption_rate_percent}%</dd>
-            </dl> : <p>לא חושב פטור לקצבה בטיוטה זו.</p>}
+            </dl>
           </section>}
         <section><h2>נכסי הון</h2>
           <table><thead><tr><th>נכס</th><th>סוג</th><th>שווי מדווח</th><th>תאריך</th><th>אימות</th></tr></thead>
@@ -241,19 +245,19 @@ export function M12DraftReportPanel({ clientId }: Props) {
             </>}
           </section>) : <p>{missing}</p>}
         </section>
-        <section><h2>השוואת חלופות לפי החלטות שמורות</h2>
-          <p>השוואה זו מציגה החלטות שנרשמו בלבד. היא אינה השוואת הכנסות נטו או ערך נוכחי.</p>
-          <table><thead><tr><th>חלופה</th><th>הקצאות לקצבה</th><th>הקצאות להון</th><th>תוצאה כספית מאומתת</th></tr></thead>
-            <tbody>{current.scenarios.map(s => <tr key={s.scenario_id}>
-              <td>{s.name}{s.preferred ? (current.preferred?.outdated ? " (נבחרה בגרסה קודמת)" : " (מועדפת)") : ""}</td>
-              <td>{s.decisions.filter(d => d.action === "pension").length}</td>
-              <td>{s.decisions.filter(d => d.action === "capital_asset").length}</td>
-              <td>{financial && s.scenario_id === financial.scenario_id && s.version === financial.scenario_version
-                ? "קיימת ראיה פיננסית חלקית בחלופה המועדפת"
-                : "טרם הופקה תוצאה כשירה להשוואה"}</td>
-            </tr>)}</tbody>
-          </table>
-        </section>
+        {current.scenarios.length > 0 &&
+          <section aria-labelledby="m12-compare-decisions"><h2 id="m12-compare-decisions">השוואת החלטות תכנון בין החלופות</h2>
+            <p>הטבלה מציגה מספר החלטות, לא סכומי קצבה או הון.</p>
+            <table><thead><tr><th>חלופה</th><th>סה״כ החלטות</th><th>מהן לקצבה</th><th>מהן להון</th><th>מהן להיוון</th></tr></thead>
+              <tbody>{current.scenarios.map((s, i) => <tr key={s.scenario_id ?? i}>
+                <td>{s.name}{s.preferred ? (current.preferred?.outdated ? " (נבחרה בגרסה קודמת)" : " (מועדפת)") : ""}</td>
+                <td>{s.decisions.length}</td>
+                <td>{s.decisions.filter(d => d.action === "pension").length}</td>
+                <td>{s.decisions.filter(d => d.action === "capital_asset").length}</td>
+                <td>{s.decisions.filter(d => d.action === "capitalization_planned").length}</td>
+              </tr>)}</tbody>
+            </table>
+          </section>}
         <section><h2>הנחות כלליות של המתכנן</h2>
           {current.assumptions.length ? <ul>{current.assumptions.map((a,i)=>
             <li key={i}>{a.title}: {a.value}. {a.rationale}</li>)}</ul> : <p>לא תועדו הנחות כלליות. הנחות ייחודיות מוצגות בכל חלופה בנפרד.</p>}
@@ -263,15 +267,15 @@ export function M12DraftReportPanel({ clientId }: Props) {
             <li key={i}>{a.label} ({heLabel(a.status)})</li>)}</ul> : <p>לא תועד מידע חסר ברשומות הרלוונטיות.</p>}
         </section>
         {financial && <section>
-          <h2>תוצאות תכנון מאומתות לחלופה המועדפת</h2>
-          <p>הנתונים חושבו מהמקורות ומהחלטות החלופה בגרסה {financial.scenario_version}.
+          <h2>אומדנים ותוצאות תכנון לחלופה המועדפת</h2>
+          <p>תוצאות זמינות מוצגות עבור גרסת חלופה {financial.scenario_version}.
             זו סימולציה תכנונית בלבד, לא אישור מוסדי או הוראת ביצוע.</p>
           <p>קצבה חודשית ברוטו מהחלטות החלופה: {pensionGross === null ? "לא ניתן להציג תוצאה כשירה" : amount(pensionGross) + " (אומדן בלבד)"}</p>
           {receipts.length > 0 && <table><thead><tr><th>חודש</th><th>תקבול הוני מתוכנן</th></tr></thead>
             <tbody>{receipts.map((r, i) => <tr key={r.decision_id + ":" + i}>
               <td>{r.month}</td><td>{amount(r.planned_receipt_ils)}</td>
             </tr>)}</tbody></table>}
-          <p>מס אישי, הכנסה נטו ו-NPV לא חושבו. העדר תוצאה אינו אפס.</p>
+          <p>לא חושבו מס אישי, הכנסה נטו או ערך נוכחי. היעדר תוצאה אינו אפס.</p>
         </section>}
         <section><h2>מגבלות ואזהרות</h2>
           {current.warnings.map((a,i)=><p key={i} className="m12-warning">{a}</p>)}

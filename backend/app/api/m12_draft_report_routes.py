@@ -43,7 +43,11 @@ def _projection(db: Session, client_id: int, month: str | None) -> dict:
     draft = build_with_unified_financial_evidence(db, client_id, month=month)
     if month is not None:
         draft["gross_month"] = _month_display(draft, month)
-        draft["preview_fingerprint"] = fingerprint({k: v for k, v in draft.items() if k != "generated_at"})
+    # PDF bytes must correspond to the displayed client and preview even
+    # when no optional cash-flow month was selected. Ignore the display clock.
+    draft["preview_fingerprint"] = fingerprint({
+        "client_id": client_id, "projection": {k: v for k, v in draft.items() if k != "generated_at"},
+    })
     return draft
 
 
@@ -63,8 +67,12 @@ def download_draft(request: Request, client_id: int = Path(gt=0),
     try:
         month = _month(request)
         projection = _projection(db, client_id, month)
-        if month is not None and request.query_params.getlist("expected_fingerprint") != [projection["preview_fingerprint"]]:
-            raise DraftError("M12_MONTH_PREVIEW_CHANGED", 409)
+        expected = request.query_params.getlist("expected_fingerprint")
+        # Standalone, current no-month exports still work for existing callers.
+        # The application always supplies the preview token in both modes.
+        if (month is not None or expected) and expected != [projection["preview_fingerprint"]]:
+            code = "M12_MONTH_PREVIEW_CHANGED" if month is not None else "M12_PREVIEW_CHANGED"
+            raise DraftError(code, 409)
         payload = render_pdf(projection)
         return Response(payload, media_type="application/pdf", headers={
             **NO_STORE, "Content-Disposition": 'attachment; filename="retirement-draft.pdf"'

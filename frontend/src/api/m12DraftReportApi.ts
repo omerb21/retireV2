@@ -54,7 +54,7 @@ export interface M12Draft {
   warnings: string[];
   cashflow_results: null;
   gross_month?: {month: string; state: "COMPLETE" | "PARTIAL_MONTH" | "UNAVAILABLE"; gross_ils: string | null};
-  preview_fingerprint?: string;
+  preview_fingerprint: string;
   calculation_traceability: "not_established" | "unified_snapshot_draft_only";
   unified_financial_results?: {
     scenario_id: string;
@@ -95,23 +95,30 @@ export async function loadM12Draft(clientId: number, signal?: AbortSignal, month
       throw new Error("נתוני התכנון אינם תואמים לחלופה המועדפת ולגרסתה.");
     }
   }
+  if (!/^[0-9a-f]{64}$/.test(result.preview_fingerprint ?? "")) {
+    throw new Error("לא ניתן לאמת את גרסת הטיוטה. יש להפיק את הטיוטה מחדש.");
+  }
   const gross = result.gross_month;
-  if (month && (!gross || gross.month !== month || !/^[0-9a-f]{64}$/.test(result.preview_fingerprint ?? "")
+  if (month && (!gross || gross.month !== month
       || (gross.state === "COMPLETE"
           ? (typeof gross.gross_ils !== "string" || !/^[0-9]+(?:[.][0-9]+)?$/.test(gross.gross_ils)
               || result.unified_financial_results?.domains.monthly_cashflow?.state !== "NONBINDING_GROSS")
           : (!["PARTIAL_MONTH", "UNAVAILABLE"].includes(gross.state) || gross.gross_ils !== null)))) {
     throw new Error("התזרים בטיוטה אינו תואם לחודש שנבחר.");
   }
-  if (!month && (gross || result.preview_fingerprint)) throw new Error("לא נבחר חודש לתזרים.");
+  if (!month && gross) throw new Error("לא נבחר חודש לתזרים.");
   return result;
 }
 
 export async function downloadM12DraftPdf(clientId: number, month?: string, fingerprint?: string): Promise<Blob> {
-  if (month && !fingerprint) throw new Error("יש להפיק טיוטה לחודש שנבחר לפני הורדת PDF.");
-  const query = month ? "?" + new URLSearchParams({month, expected_fingerprint: fingerprint!}) : "";
+  if (!fingerprint || !/^[0-9a-f]{64}$/.test(fingerprint)) {
+    throw new Error("יש להפיק טיוטה לפני הורדת PDF.");
+  }
+  const params = new URLSearchParams({expected_fingerprint: fingerprint});
+  if (month) params.set("month", month);
+  const query = "?" + params;
   const response = await apiFetch(buildApiUrl(`/clients/${clientId}/m12-draft/pdf${query}`), { method: "GET" });
-  if (month && response.status === 409) throw new Error("הנתונים השתנו מאז התצוגה המקדימה. יש להפיק את הטיוטה מחדש.");
+  if (response.status === 409) throw new Error("הנתונים השתנו מאז התצוגה המקדימה. יש להפיק את הטיוטה מחדש.");
   if (!response.ok || !response.headers.get("Content-Type")?.includes("application/pdf")) {
     throw new Error("הפקת PDF נכשלה.");
   }

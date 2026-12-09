@@ -250,3 +250,118 @@ def test_empty_allocation_without_any_admitted_income_is_not_displayed_as_zero(m
                      "UNIFIED_DECISIONS_MISSING"],
     }, "2040-01", "2040-01")
     assert result["state"] == "BLOCKED" and result["result"] is None
+
+@pytest.mark.parametrize("has_pension,has_fixation,unavailable", [
+    (True, False, False), (True, True, False), (False, True, False),
+    (False, False, True), (False, False, False),
+])
+def test_pdf_distinguishes_saved_pensions_from_fixation_simulation(
+    monkeypatch, has_pension, has_fixation, unavailable,
+):
+    from app.services import m12_draft_pdf as pdf
+
+    draft = build(_empty_database(), 901)
+    draft["fixation_summary"] = {
+        "source_state": "UNAVAILABLE" if unavailable else "AVAILABLE",
+        "saved_pensions": [{
+            "origin": "manual", "payer_name": "משלם פיקטיבי", "monthly_amount_ils": "6000.00",
+            "start_date": "2026-01-01",
+        }] if has_pension else [],
+        "simulation": {
+            "monthly_exemption_ceiling_ils": "5422.25", "remaining_exempt_capital_ils": "976005",
+            "exemption_rate_percent": "57.5",
+        } if has_fixation else None,
+    }
+    labels = []
+    paragraph = pdf._p
+
+    def capture(value, *args, **kwargs):
+        labels.append(str(value))
+        return paragraph(value, *args, **kwargs)
+
+    monkeypatch.setattr(pdf, "_p", capture)
+    assert pdf.render_pdf(draft).startswith(b"%PDF")
+    assert ("קצבאות שמורות" in labels) is (has_pension or unavailable)
+    assert ("קיבוע זכויות: תוצאת סימולציה" in labels) is has_fixation
+    assert ("משלם פיקטיבי" in labels) is has_pension
+    assert ("57.5%" in labels) is has_fixation
+    assert ("לא חושב פטור לקצבה בטיוטה זו." in labels) is ((has_pension or unavailable) and not has_fixation)
+    if has_pension and has_fixation:
+        assert labels.index("קצבאות שמורות") < labels.index("משלם פיקטיבי") < labels.index("קיבוע זכויות: תוצאת סימולציה")
+
+def test_pdf_comparison_makes_clear_numbers_are_counts_not_ils(monkeypatch):
+    from app.services import m12_draft_pdf as pdf
+    doc = build(_empty_database(), 903)
+    assert all(token not in " ".join(doc["warnings"]) for token in ("M09", "M10", "M11", "Stage 6"))
+    seen = []
+    paragraph = pdf._p
+
+    def capture(value, *args, **kwargs):
+        seen.append(str(value))
+        return paragraph(value, *args, **kwargs)
+
+    monkeypatch.setattr(pdf, "_p", capture)
+    render_pdf(doc)
+    assert "השוואת החלטות תכנון בין החלופות" not in seen
+    doc["scenarios"] = [
+        {"name": "חלופת קצבה", "version": 1, "status": "draft", "preferred": True,
+         "decisions": [{"component": "תגמולי_עובד_אחרי_2000", "action": "pension",
+                        "declared_amount": "4200.00", "effective_date": None, "validation_state": "unverified"}]},
+        {"name": "חלופה ללא הקצאה", "version": 1, "status": "draft", "preferred": False, "decisions": []},
+    ]
+    seen.clear()
+    render_pdf(doc)
+    begin = seen.index("השוואת החלטות תכנון בין החלופות")
+    end = seen.index("הנחות כלליות של המתכנן (הנחות ייחודיות מוצגות בכל חלופה)")
+    assert seen[begin:end] == [
+        "השוואת החלטות תכנון בין החלופות", "הטבלה מציגה מספר החלטות, לא סכומי קצבה או הון.",
+        "מהן להיוון", "מהן להון", "מהן לקצבה", "סה״כ החלטות", "חלופה",
+        "0", "0", "1", "1", "חלופת קצבה (מועדפת)", "0", "0", "0", "0", "חלופה ללא הקצאה",
+    ]
+    assert "4,200.00 ₪" in seen[:begin]
+
+
+def test_pdf_translates_missing_employment_and_nonapplicable_verification():
+    assert _he("unknown") == "לא ידוע"
+    assert _he("verification not applicable") == "אימות אינו חל"
+
+
+def test_m12_preview_digest_covers_no_month_client_and_semantics(monkeypatch):
+    from app.api import m12_draft_report_routes as routes
+
+    fixture = {"generated_at": "clock-a", "preferred": {"name": "A"}, "warnings": ["not final"]}
+    monkeypatch.setattr(routes, "build_with_unified_financial_evidence", lambda *a, **k: dict(fixture))
+    original = routes._projection(None, 7, None)
+    assert "gross_month" not in original
+    assert len(original["preview_fingerprint"]) == 64
+    fixture["generated_at"] = "clock-b"
+    assert routes._projection(None, 7, None)["preview_fingerprint"] == original["preview_fingerprint"]
+    assert routes._projection(None, 8, None)["preview_fingerprint"] != original["preview_fingerprint"]
+    assert routes._projection(None, 7, "2027-11")["preview_fingerprint"] != original["preview_fingerprint"]
+    fixture["preferred"] = {"name": "B"}
+    assert routes._projection(None, 7, None)["preview_fingerprint"] != original["preview_fingerprint"]
+
+
+def test_m12_download_only_accepts_matching_preview_when_supplied(monkeypatch):
+    from types import SimpleNamespace
+    from starlette.datastructures import QueryParams
+    from app.api import m12_draft_report_routes as routes
+
+    tok = "a" * 64
+    monkeypatch.setattr(routes, "_projection", lambda *a: {"preview_fingerprint": tok})
+    render = Mock(return_value=b"%PDF-current")
+    monkeypatch.setattr(routes, "render_pdf", render)
+    db = Mock()
+    def download(query):
+        req = SimpleNamespace(query_params=QueryParams(query), state=SimpleNamespace(), app=SimpleNamespace(
+            state=SimpleNamespace(stage6_preview_enabled=True)))
+        return routes.download_draft(req, client_id=7, db=db)
+    assert download("expected_fingerprint=" + tok).status_code == 200
+    assert download("").status_code == 200  # fresh no-preview legacy API
+    render.reset_mock()
+    assert download("expected_fingerprint=").status_code == 409
+    assert download("expected_fingerprint=old").status_code == 409
+    assert download("expected_fingerprint=" + tok + "&expected_fingerprint=" + tok).status_code == 409
+    assert download("month=2027-11").status_code == 409
+    render.assert_not_called()
+    assert download("month=2027-11&expected_fingerprint=" + tok).status_code == 200

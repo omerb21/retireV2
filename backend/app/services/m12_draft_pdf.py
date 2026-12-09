@@ -16,7 +16,7 @@ _FONT = "M12DejaVu"
 _FONT_PATH = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
 
 _LABELS = {
-    "not_currently_working": "אינו עובד כעת", "salaried_employee": "שכיר",
+    "not_currently_working": "אינו עובד כעת", "salaried_employee": "שכיר", "unknown": "לא ידוע",
     "self_employed": "עצמאי", "salaried_and_self_employed": "שכיר ועצמאי",
     "pension_fund": "קרן פנסיה", "provident_fund": "קופת גמל",
     "insurance_policy": "פוליסת ביטוח", "bank deposit": "פיקדון בנקאי",
@@ -24,6 +24,7 @@ _LABELS = {
     "private asset": "נכס פרטי", "monthly": "חודשי", "quarterly": "רבעוני",
     "annual": "שנתי", "gross": "ברוטו", "net": "נטו",
     "verified": "אומת", "unverified": "טרם אומת", "partially verified": "אומת חלקית",
+    "verification not applicable": "אימות אינו חל",
     "collected - not yet reviewed": "נאסף וטרם נבדק", "reviewed": "נבדק", "missing": "חסר",
     "open": "פתוח", "resolved": "נפתר", "needs_revalidation": "נדרשת בדיקה מחדש",
     "draft": "טיוטה", "pension": "קצבה", "capital_asset": "הקצאה לנכס הוני",

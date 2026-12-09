@@ -107,7 +107,7 @@ export interface ScenarioMonthlyCashflow {
   blocker_codes: string[];
   sources: Array<{
     source_id: string;
-    source_kind: "CALCULATED_PENSION" | "KNOWN_RECURRING_INCOME";
+    source_kind: "CALCULATED_PENSION" | "KNOWN_RECURRING_INCOME" | "SAVED_PENSION";
     decision_id: string | null;
     recurring_income_id: number | null;
     label: string;
@@ -126,7 +126,7 @@ export interface ScenarioMonthlyCashflow {
     cashflow_state: "COMPLETE" | "PARTIAL" | "BLOCKED";
     contributions: Array<{
       source_id: string;
-      source_kind: "CALCULATED_PENSION" | "KNOWN_RECURRING_INCOME";
+      source_kind: "CALCULATED_PENSION" | "KNOWN_RECURRING_INCOME" | "SAVED_PENSION";
       amount_monthly_gross_ils: string;
       contribution_state: "KNOWN" | "CALCULATED";
     }>;
@@ -196,7 +196,7 @@ interface ScenarioComparisonIdentity {
   cashflow_fingerprint: string;
   sources: Array<{
     source_id: string;
-    source_kind: "CALCULATED_PENSION" | "KNOWN_RECURRING_INCOME";
+    source_kind: "CALCULATED_PENSION" | "KNOWN_RECURRING_INCOME" | "SAVED_PENSION";
     authority_fingerprint: string;
     source_state: "READY" | "BLOCKED";
     price_basis?: "NOMINAL_UNINDEXED" | "STATED_NOMINAL_NO_INDEXATION" | null;

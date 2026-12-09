@@ -181,7 +181,7 @@ function closedCashflowEnvelope(value: ScenarioMonthlyCashflow, clientId: number
       || value.sources.some(source => !source || !source.source_id || !source.label
         || !hash(source.authority_fingerprint) || !Array.isArray(source.blocker_codes)
         || !sortedUnique(source.blocker_codes)
-        || !["CALCULATED_PENSION", "KNOWN_RECURRING_INCOME"].includes(source.source_kind)
+        || !["CALCULATED_PENSION", "KNOWN_RECURRING_INCOME", "SAVED_PENSION"].includes(source.source_kind)
         || !["READY", "BLOCKED"].includes(source.source_state)
         || (source.source_state === "READY" && (!money(source.monthly_amount_gross_ils)
           || source.income_basis !== "GROSS" || source.blocker_codes.length !== 0
@@ -204,6 +204,7 @@ function closedCashflowEnvelope(value: ScenarioMonthlyCashflow, clientId: number
       const source = sourceMap.get(item.source_id);
       if (!source || source.source_state !== "READY"
           || source.source_kind !== item.source_kind
+          || item.contribution_state !== (source.source_kind === "CALCULATED_PENSION" ? "CALCULATED" : "KNOWN")
           || source.monthly_amount_gross_ils !== item.amount_monthly_gross_ils
           || !money(item.amount_monthly_gross_ils)) return false;
       if (item.contribution_state === "KNOWN") known += cents(item.amount_monthly_gross_ils);
@@ -608,11 +609,11 @@ export function ScenarioStage6Panel({ clientId, scenario, onSaved, autoInspectAl
         && <ul aria-label="חסימות סיכום הקצבה">{aggregate.blockers.map(code => <li key={code}>{code}</li>)}</ul>}
       </details>
     </section>}
-    {loaded && pensionDecisions.length > 0 && <details>
+    {loaded && <details>
       <summary>תזרים חודשי ברוטו (מתקדם)</summary>
       <section aria-label="תזרים הכנסות חודשי מבוקר">
       <h5>תזרים הכנסות חודשי ברוטו</h5>
-      <p>הצגה זו משלבת רק קצבאות Stage 6 מאומתות והכנסות חוזרות חודשיות תקפות.
+      <p>התזרים כולל הכנסות חודשיות תקפות, קצבאות שמורות עם סכום ברוטו תקף וקצבאות שחושבו בחלופה.
         אין בה מס, נטו, הצמדה, תשואה, היוון, NPV או משיכות הון.</p>
       <div className="professional-workspace__grid">
         <label>חודש תחילת התזרים

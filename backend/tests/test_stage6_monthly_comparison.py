@@ -378,3 +378,44 @@ def test_request_rejects_same_scenario_or_invalid_range_before_snapshot_access()
             start_month="2030-01", end_month="2030-02", _snapshot_reader=forbidden,
         )
     assert called is False
+
+
+@pytest.mark.parametrize("admission", ["INCLUDED", "UNRESOLVED", "EXCLUDED"])
+def test_saved_pensions_not_in_scenario_series_must_not_distort_target_gap(admission):
+    t = target()
+    a, b = cashflow("a", 2), cashflow("b", 3, ("7000.00", "7000.00"))
+    old = authorized_basis(t, a)
+    recurring = {"schema_version": "CRTISBA_SOURCE_BASIS_ENTRY_V1",
+                 **{key: old["source_comparisons"][0][key] for key in basis_service.ENTRY_FIELDS
+                    if key not in {"schema_version", "blockers"}}, "blockers": []}
+    pension = {
+        "schema_version": "CRTISBA_SOURCE_BASIS_ENTRY_V1", "source_id": "manual:qa",
+        "source_kind": "PENSION", "source_category": "PENSION", "admission_state": admission,
+        "rtisa_reason_codes": [], "source_version": 1, "source_fingerprint": "a" * 64,
+        "amount_authority_fingerprint": "b" * 64, "decision_version": 1,
+        "decision_fingerprint": "c" * 64, "decision_state": "CURRENT",
+        "income_basis": "GROSS", "income_basis_provenance": "EXPLICIT_PROFESSIONAL",
+        "price_basis": "NOMINAL_AT_RETIREMENT_TARGET_DATE", "price_reference_date": None,
+        "price_basis_provenance": "OWNER_DECISION_OD2", "blockers": [],
+    }
+    if admission != "INCLUDED":
+        pension.update(amount_authority_fingerprint=None, decision_version=None, decision_fingerprint=None,
+                       income_basis=None, income_basis_provenance=None, price_basis=None, price_basis_provenance=None)
+        if admission == "EXCLUDED":
+            pension.update(rtisa_reason_codes=["RTISA_FUTURE_SOURCE"], decision_state="NOT_APPLICABLE_NOT_ADMITTED",
+                           blockers=[])
+        else:
+            pension.update(rtisa_reason_codes=["RTISA_PENSION_SOURCE_NOT_READY"], decision_state="UPSTREAM_UNRESOLVED",
+                           blockers=["CRTISBA_UPSTREAM_UNRESOLVED"])
+    basis = authorized_basis(t, a, entries=[recurring, pension])
+    result = compare(a=a, b=b, t=t, _snapshot_reader=reader(a, b, t, basis))
+    r = result["monthly_rows"][0]
+    assert r["scenario_b_minus_a_gross_ils"] == "2000"
+    if admission == "EXCLUDED":
+        assert r["target_comparison_state"] == "COMPLETE"
+        assert r["scenario_a_minus_target_gross_ils"] == "-1500"
+    else:
+        assert r["target_comparison_state"] == "BLOCKED"
+        assert r["blocker_codes"] == ["STAGE6_COMPARISON_SAVED_PENSION_OUTSIDE_CASHFLOW"]
+        assert r["scenario_a_representative_gross_income_ils"] is None
+        assert r["scenario_b_minus_target_gross_ils"] is None

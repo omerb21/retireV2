@@ -99,3 +99,19 @@ def test_insurance_substitution_exhausted_no_generation_match():
     result = coefficients.coefficient(product, None, date(2300, 1, 1))
     assert result["annuity_factor"] == "200.00"
     assert result["warnings"] == ["ANNUITY_COEFFICIENT_DEFAULT_200"]
+
+@pytest.mark.parametrize("target_year,expected_year,expected", [
+    (None, 2040, "249.37"), (2026, 2026, "238.09"),
+])
+def test_company_coefficient_defaults_to_pension_start_year(target_year, expected_year, expected):
+    row = next(r for r in coefficients.catalog()["company_annuity_coefficient"]
+               if Decimal(r["annual_increment_rate"]))
+    product = SimpleNamespace(product_type="ביטוח מנהלים", start_date=date(2020, 1, 1))
+    profile = SimpleNamespace(gender=row["sex"], birth_date=None)
+    result = coefficients.coefficient(
+        product, profile, date(2040, 1, 1), retirement_age=int(row["age"]),
+        company_name=row["company_name"], option_name=row["option_name"], target_year=target_year,
+    )
+    assert result["source"] == "company_annuity_coefficient"
+    assert result["lookup_keys"]["target_year"] == expected_year
+    assert result["annuity_factor"] == expected

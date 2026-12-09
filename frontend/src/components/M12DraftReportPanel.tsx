@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { loadM12Draft, downloadM12DraftPdf, type M12Draft } from "../api/m12DraftReportApi";
+import { readStage6GrossResultsCapability } from "../api/scenarioStage6Api";
 import { heLabel } from "../i18n/he";
 import { portfolioComponentLabel } from "./portfolioComponentColumns";
 
@@ -22,6 +23,10 @@ const date = (value: string | null | undefined) => {
 const action = (value: string) => value === "pension" ? "קצבה" : value === "capital_asset" ? "הון" : heLabel(value);
 
 export function M12DraftReportPanel({ clientId }: Props) {
+  const [grossFor, setGrossFor] = useState<number | null>(null);
+  const [month, setMonth] = useState("");
+  const monthEnabled = grossFor === clientId;
+  const requestedMonth = monthEnabled && month ? month : undefined;
   const [draft, setDraft] = useState<M12Draft | null>(null);
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -34,14 +39,25 @@ export function M12DraftReportPanel({ clientId }: Props) {
     setLoadedFor(null);
     setError(null);
     setLoading(false);
-    return () => { ++generation.current; };
+    setDownloading(false);
+    setGrossFor(null);
+    setMonth("");
+    const controller = new AbortController();
+    void readStage6GrossResultsCapability(clientId, controller.signal).then(enabled => {
+      if (enabled && !controller.signal.aborted) setGrossFor(clientId);
+    }).catch(() => {});
+    return () => { ++generation.current; controller.abort(); };
   }, [clientId]);
+  function changeMonth(value: string) {
+    ++generation.current;
+    setMonth(value); setDraft(null); setError(null); setLoading(false); setDownloading(false);
+  }
   async function open() {
     const epoch = ++generation.current;
-    setLoading(true); setError(null); setDraft(null);
+    setLoading(true); setError(null); setDraft(null); setDownloading(false);
     const controller = new AbortController();
     try {
-      const data = await loadM12Draft(clientId, controller.signal);
+      const data = await loadM12Draft(clientId, controller.signal, requestedMonth);
       if (epoch !== generation.current) return;
       setDraft(data); setLoadedFor(clientId);
     } catch (reason) {
@@ -51,17 +67,27 @@ export function M12DraftReportPanel({ clientId }: Props) {
       if (epoch === generation.current) setLoading(false);
     }
   }
-  const current = loadedFor === clientId ? draft : null;
+  const current = loadedFor === clientId && draft?.gross_month?.month === requestedMonth ? draft : null;
   const financial = current?.unified_financial_results;
+  const fixation = current?.fixation_summary;
+  const exemption = fixation?.simulation;
+
   const pensionDomain = financial?.domains?.pension_gross;
   const pensionResult = pensionDomain?.result && typeof pensionDomain.result === "object"
     ? pensionDomain.result as Record<string, unknown> : null;
-  const pensionGross = pensionDomain?.state === "NONBINDING_GROSS"
+  const pensionGross = pensionDomain?.state === "NONBINDING_ESTIMATE"
     && typeof pensionResult?.monthly_pension_gross_total_ils === "string"
     && /^[0-9]+(?:[.][0-9]+)?$/.test(pensionResult.monthly_pension_gross_total_ils)
     ? pensionResult.monthly_pension_gross_total_ils : null;
   const receipts = financial?.hypothetical_withdrawal_simulation?.dated_planning_receipts ?? [];
   return <section aria-label="טיוטת תוכנית פרישה" className="m12-draft-control">
+    {monthEnabled && <div dir="rtl">
+      <label>חודש לתזרים ברוטו (לא חובה){" "}
+        <input type="month" min="0001-01" max="9999-12" dir="ltr"
+          value={month} onChange={event => changeMonth(event.target.value)} />
+      </label>{" "}
+      {month && <button type="button" onClick={() => changeMonth("")}>נקה חודש</button>}
+    </div>}
     <button type="button" onClick={() => void open()} disabled={loading}>
       {loading ? "טוען טיוטה..." : "הפק טיוטת תכנון פרישה"}
     </button>
@@ -72,7 +98,7 @@ export function M12DraftReportPanel({ clientId }: Props) {
         const epoch = generation.current;
         setDownloading(true);
         setError(null);
-        void downloadM12DraftPdf(clientId).then(blob => {
+        void downloadM12DraftPdf(clientId, requestedMonth, current.preview_fingerprint).then(blob => {
           if (generation.current !== epoch) return;
           const url = URL.createObjectURL(blob);
           const link = document.createElement("a");
@@ -114,6 +140,15 @@ export function M12DraftReportPanel({ clientId }: Props) {
         <p className="m12-draft-watermark">טיוטה - לא מסמך תכנון סופי</p>
         <h1>תכנון פרישה אישי</h1>
         <p>תאריך הפקה: {new Date(current.generated_at).toLocaleDateString("he-IL")}</p>
+        {current.gross_month && <section aria-label="הכנסה ברוטו בחודש שנבחר">
+          <h2>הכנסה ברוטו בחודש שנבחר</h2>
+          <p>חודש: <bdi>{current.gross_month.month.slice(5)}/{current.gross_month.month.slice(0,4)}</bdi></p>
+          {current.gross_month.state === "COMPLETE"
+            ? <p>בחלופה המועדפת: <strong>{amount(current.gross_month.gross_ils)}</strong> ברוטו. אומדן תכנוני, לפני מס.</p>
+            : <p className="m12-warning">{current.gross_month.state === "PARTIAL_MONTH"
+               ? "חודש חלקי: אין אומדן ברוטו לחודש זה."
+               : "לא ניתן להציג אומדן ברוטו לחודש זה."}</p>}
+        </section>}
         <section>
           <h2>פרטי הלקוח</h2>
           <p><strong>שם:</strong> {cell(current.client.name)}</p>
@@ -137,6 +172,22 @@ export function M12DraftReportPanel({ clientId }: Props) {
               </table>
             </>}
         </section>
+        {fixation && (fixation.saved_pensions.length > 0 || exemption || fixation.source_state === "UNAVAILABLE") &&
+          <section><h2>סיכום קיבוע זכויות</h2>
+            {fixation.source_state === "UNAVAILABLE" && <p>לא ניתן להציג את הקצבאות השמורות.</p>}
+            {fixation.saved_pensions.length > 0 &&
+              <table><thead><tr><th>קצבה שמורה</th><th>מקור</th><th>סכום חודשי</th><th>תחילת קצבה</th></tr></thead>
+                <tbody>{fixation.saved_pensions.map((row, i)=><tr key={i}>
+                  <td>{cell(row.payer_name)}</td><td>{row.origin === "conversion" ? "המרת יתרה" : "הזנה ידנית"}</td>
+                  <td>{amount(row.monthly_amount_ils)}</td><td>{date(row.start_date)}</td>
+                </tr>)}</tbody>
+              </table>}
+            {exemption ? <dl>
+              <dt>תקרת פטור חודשית בסימולציה</dt><dd>{amount(exemption.monthly_exemption_ceiling_ils)}</dd>
+              <dt>יתרת הון פטור</dt><dd>{amount(exemption.remaining_exempt_capital_ils)}</dd>
+              <dt>שיעור הפטור מתקרת הקצבה המזכה</dt><dd>{exemption.exemption_rate_percent}%</dd>
+            </dl> : <p>לא חושב פטור לקצבה בטיוטה זו.</p>}
+          </section>}
         <section><h2>נכסי הון</h2>
           <table><thead><tr><th>נכס</th><th>סוג</th><th>שווי מדווח</th><th>תאריך</th><th>אימות</th></tr></thead>
             <tbody>{current.capital_assets.length ? current.capital_assets.map((a,i)=>
@@ -156,13 +207,13 @@ export function M12DraftReportPanel({ clientId }: Props) {
           {current.preferred ? <>
             <p><strong>חלופה:</strong> {current.preferred.name}</p>
             <p><strong>גרסה בעת הבחירה:</strong> {current.preferred.version_at_selection}</p>
-            <p><strong>נימוק המתכנן:</strong> {cell(current.preferred.rationale)}</p>
+            <p><strong>{current.preferred.outdated ? "נימוק הבחירה הקודמת:" : "נימוק המתכנן:"}</strong> {cell(current.preferred.rationale)}</p>
             {current.preferred.outdated && <p className="m12-warning">הבחירה אינה עדכנית ודורשת בדיקה מחדש.</p>}
           </> : <p className="m12-warning">לא תועדה חלופה מועדפת.</p>}
         </section>
         <section><h2>חלופות והחלטות תכנון</h2>
           {current.scenarios.length ? current.scenarios.map((s,i)=><section key={i}>
-            <h3>{s.name}{s.preferred ? " (מועדפת)" : ""} - גרסה {s.version}</h3>
+            <h3>{s.name}{s.preferred ? (current.preferred?.outdated ? " (נבחרה בגרסה קודמת)" : " (מועדפת)") : ""} - גרסה {s.version}</h3>
             {s.retirement_date && <p>מועד פרישה בחלופה: {date(s.retirement_date)}</p>}
              {s.status !== "draft" && <p className="m12-warning">סטטוס חלופה: {heLabel(s.status)}</p>}
             <table><thead><tr><th>מוצר / מקור</th><th>רכיב</th><th>פעולה</th><th>סכום הצהרה</th><th>מועד</th><th>מצב אימות</th></tr></thead>
@@ -194,7 +245,7 @@ export function M12DraftReportPanel({ clientId }: Props) {
           <p>השוואה זו מציגה החלטות שנרשמו בלבד. היא אינה השוואת הכנסות נטו או ערך נוכחי.</p>
           <table><thead><tr><th>חלופה</th><th>הקצאות לקצבה</th><th>הקצאות להון</th><th>תוצאה כספית מאומתת</th></tr></thead>
             <tbody>{current.scenarios.map(s => <tr key={s.scenario_id}>
-              <td>{s.name}{s.preferred ? " (מועדפת)" : ""}</td>
+              <td>{s.name}{s.preferred ? (current.preferred?.outdated ? " (נבחרה בגרסה קודמת)" : " (מועדפת)") : ""}</td>
               <td>{s.decisions.filter(d => d.action === "pension").length}</td>
               <td>{s.decisions.filter(d => d.action === "capital_asset").length}</td>
               <td>{financial && s.scenario_id === financial.scenario_id && s.version === financial.scenario_version
@@ -215,7 +266,7 @@ export function M12DraftReportPanel({ clientId }: Props) {
           <h2>תוצאות תכנון מאומתות לחלופה המועדפת</h2>
           <p>הנתונים חושבו מהמקורות ומהחלטות החלופה בגרסה {financial.scenario_version}.
             זו סימולציה תכנונית בלבד, לא אישור מוסדי או הוראת ביצוע.</p>
-          <p>קצבה חודשית ברוטו: {pensionGross === null ? "לא ניתן להציג תוצאה כשירה" : amount(pensionGross) + " (אומדן בלבד)"}</p>
+          <p>קצבה חודשית ברוטו מהחלטות החלופה: {pensionGross === null ? "לא ניתן להציג תוצאה כשירה" : amount(pensionGross) + " (אומדן בלבד)"}</p>
           {receipts.length > 0 && <table><thead><tr><th>חודש</th><th>תקבול הוני מתוכנן</th></tr></thead>
             <tbody>{receipts.map((r, i) => <tr key={r.decision_id + ":" + i}>
               <td>{r.month}</td><td>{amount(r.planned_receipt_ils)}</td>

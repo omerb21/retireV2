@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.services import retirement_monthly_income_target_service as target_service
 from app.services import retirement_target_date_income_comparison_basis_service as basis_service
 from app.services.planning_input_service import fingerprint
+from app.services.scenario_saved_pension_comparison import read_projection_in_snapshot
 from app.services.scenario_draft_service import DraftError
 from app.services.scenario_snapshot_candidate_service import (
     ScenarioSnapshotError, _build_pair_in_snapshot, _engine,
@@ -32,6 +33,7 @@ from app.services.scenario_pension_price_basis_service import current_rows, eval
 CONTRACT = "STAGE6_SCENARIO_MONTHLY_COMPARISON_V1"
 FINGERPRINT_CONTRACT = "STAGE6_SCENARIO_MONTHLY_COMPARISON_FINGERPRINT_V1"
 HASH = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
+SAVED_PENSION_OUTSIDE_CASHFLOW = "STAGE6_COMPARISON_SAVED_PENSION_OUTSIDE_CASHFLOW"
 
 
 def _decimal_text(value: Decimal) -> str:
@@ -247,6 +249,18 @@ def _price_comparability_blockers(*, client_id: int, target_result: dict,
             or basis_result["target_semantic_fingerprint"] != target_result["target_semantic_fingerprint"]):
         return ["STAGE6_COMPARISON_PRICE_AUTHORITY_STALE"]
     entries = {item["source_id"]: item for item in basis_result["source_comparisons"]}
+    # A saved pension is not a scenario-decision projection. Even after
+    # target confirmation, this series has no saved-pension contribution
+    # for the target month. Do not present a partial series as a target gap.
+    # Explicitly excluded (e.g. future-start) pensions do not block it.
+    common_contributions = set.intersection(*(
+        {row["source_id"] for row in next(entry for entry in cf["monthly_rows"]
+         if entry["month"] == month)["contributions"] if row["source_kind"] == "SAVED_PENSION"}
+        for cf in cashflows
+    ))
+    if any(entry["source_kind"] == "PENSION" and entry["admission_state"] != "EXCLUDED"
+           and entry["source_id"] not in common_contributions for entry in entries.values()):
+        return [SAVED_PENSION_OUTSIDE_CASHFLOW]
     reasons: set[str] = set()
     for cashflow in cashflows:
         source_by_id = {source["source_id"]: source for source in cashflow["sources"]}
@@ -268,6 +282,13 @@ def _price_comparability_blockers(*, client_id: int, target_result: dict,
                 )
                 if state != "CURRENT":
                     reasons.add("STAGE6_COMPARISON_SCENARIO_PENSION_PRICE_AUTHORITY_" + state)
+            elif source["source_kind"] == "SAVED_PENSION":
+                if (entry is None or entry["source_kind"] != "PENSION"
+                    or entry["source_comparison_fingerprint"] != source["authority_fingerprint"]
+                    or entry["decision_state"] != "CURRENT" or entry["admission_state"] != "INCLUDED"
+                    or entry["comparison_state"] != "DIRECTLY_COMPARABLE"
+                    or entry["income_basis"] != "GROSS"):
+                    reasons.add("STAGE6_COMPARISON_SAVED_PENSION_UNAVAILABLE")
             elif (entry is None or entry["source_kind"] != "RECURRING_INCOME"
                   or entry["source_fingerprint"] != source["authority_fingerprint"]
                   or entry["decision_state"] != "CURRENT"
@@ -300,6 +321,11 @@ def _representative_at_target(cashflow: dict, target_date: str) -> tuple[str | N
             continue
         if source["source_state"] != "READY":
             blockers.add("STAGE6_COMPARISON_REPRESENTATIVE_SOURCE_NOT_READY")
+            continue
+        if source["source_kind"] == "SAVED_PENSION" and date.fromisoformat(
+            source["source_reference_date"]
+        ) > at:
+            blockers.add("STAGE6_COMPARISON_SAVED_PENSION_UNAVAILABLE")
             continue
         contributions.append({
             "source_id": source["source_id"],
@@ -347,6 +373,12 @@ def _compose(*, client_id: int, scenario_a_id: str, scenario_a_version: int,
         raise ScenarioSnapshotError("STAGE6_COMPARISON_CASHFLOW_INVALID")
     if not _valid_target_result(target_result, client_id):
         raise ScenarioSnapshotError("STAGE6_COMPARISON_TARGET_RESULT_INVALID")
+    shared_pensions = [
+        [source for source in flow["sources"] if source["source_kind"] == "SAVED_PENSION"]
+        for flow in (cashflow_a, cashflow_b)
+    ]
+    if shared_pensions[0] != shared_pensions[1]:
+        raise ScenarioSnapshotError("STAGE6_COMPARISON_SAVED_PENSION_IDENTITY_MISMATCH")
     target = _target_projection(target_result)
     rows = []
     target_complete = False
@@ -365,6 +397,9 @@ def _compose(*, client_id: int, scenario_a_id: str, scenario_a_version: int,
             and row_b["cashflow_state"] == "COMPLETE"
         )
         if not complete:
+            if any(":STAGE6_CASHFLOW_SAVED_PENSION_" in code
+                   for row in (row_a, row_b) for code in row["blocker_codes"]):
+                blockers.append("STAGE6_COMPARISON_SAVED_PENSION_UNAVAILABLE")
             if row_a["cashflow_state"] != "COMPLETE":
                 blockers.append("STAGE6_COMPARISON_SCENARIO_A_INCOMPLETE")
             if row_b["cashflow_state"] != "COMPLETE":
@@ -416,6 +451,8 @@ def _compose(*, client_id: int, scenario_a_id: str, scenario_a_version: int,
                     )
                     if price_blockers:
                         blockers.extend(price_blockers)
+                        if SAVED_PENSION_OUTSIDE_CASHFLOW in price_blockers:
+                            representative_a = representative_b = None
                     else:
                         target_amount = target["monthly_amount_ils"]
                         gap_a = _subtract(representative_a, target_amount)
@@ -499,29 +536,19 @@ def _read_snapshot_evidence(factory, *, client_id: int, scenario_a_id: str,
         )
         transaction = connection.begin()
         db = Session(bind=connection, autoflush=False, expire_on_commit=False)
+        target, basis, shared, delegated = read_projection_in_snapshot(db, client_id)
         pair_a = _build_pair_in_snapshot(db, client_id, scenario_a_id, None)
         cashflow_a = _cashflow_extension(
             client_id=client_id, scenario_id=scenario_a_id,
             start_month=start_month, end_month=end_month,
+            saved_sources=shared, delegated_income_ids=delegated,
         )(db, pair_a)
         pair_b = _build_pair_in_snapshot(db, client_id, scenario_b_id, None)
         cashflow_b = _cashflow_extension(
             client_id=client_id, scenario_id=scenario_b_id,
             start_month=start_month, end_month=end_month,
+            saved_sources=shared, delegated_income_ids=delegated,
         )(db, pair_b)
-        target = target_service.assess_in_snapshot(db, client_id)
-        basis = None
-        if target.get("target_ready") and target.get("target") is not None:
-            try:
-                basis = basis_service.assess_with_evidence_in_snapshot(db, {
-                    "client_id": client_id,
-                    "expected_planning_calculation_input_fingerprint": target["planning_calculation_input_fingerprint"],
-                    "expected_retirement_target_date": target["retirement_target_date"],
-                })["comparison"]
-            except Exception:
-                # Price-authority outage cannot hide separately valid gross amounts
-                # or authorize a goal gap. Its only permitted outcome is blocked.
-                basis = None
         scenario_price = current_rows(db, client_id, (scenario_a_id, scenario_b_id))
         evidence = (cashflow_a, cashflow_b, target, (basis, scenario_price))
     except BaseException as exc:

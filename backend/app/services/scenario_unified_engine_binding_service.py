@@ -33,7 +33,7 @@ from app.services.scenario_stage6_single_pension_estimate_service import (
     AGGREGATE_CONTRACT,
 )
 from app.services.scenario_stage6_monthly_cashflow_service import (
-    _cashflow_extension, validate_monthly_cashflow_result,
+    build_complete_monthly_series_in_snapshot, validate_monthly_cashflow_result,
     CONTRACT as CASHFLOW_CONTRACT,
 )
 
@@ -137,10 +137,10 @@ def _cashflow(db, pair, base, start_month, end_month):
             state="BLOCKED", blockers=["UNIFIED_BASE_NOT_CURRENT"],
             producer=CASHFLOW_CONTRACT,
         )
-    result = _cashflow_extension(
-        client_id=client_id, scenario_id=scenario_id,
+    result = build_complete_monthly_series_in_snapshot(
+        db, pair, client_id=client_id, scenario_id=scenario_id,
         start_month=start_month, end_month=end_month,
-    )(db, pair)
+    )
     if (not validate_monthly_cashflow_result(
             result, client_id=client_id, scenario_id=scenario_id,
             scenario_version=version, start_month=start_month, end_month=end_month,
@@ -320,6 +320,15 @@ def _fixation_simulation(db, base, readiness):
         return _bound_domain(
             state="BLOCKED", blockers=(prepared["incomplete_reasons"] +
                                        prepared["blockers"] or ["FIXATION_SCENARIO_NOT_PREPARED"]),
+        )
+    # Historical entries in this preparation path contain the reported total,
+    # not a typed exempt portion. Neither inclusion, exclusion, or free text
+    # can establish the amount to subtract. Don't publish a financial result
+    # using the total (or silently using zero) when any positive payment exists.
+    if any(item["amount"] != 0 for item in prepared["candidate"]["actual_capitalizations"]):
+        return _bound_domain(
+            state="BLOCKED",
+            blockers=["FIXATION_HISTORICAL_CAPITALIZATION_EXEMPT_AMOUNT_UNAVAILABLE"],
         )
     eligible = eligibility.assess(db, client_id, scenario_id,
                                   current_readiness=readiness)

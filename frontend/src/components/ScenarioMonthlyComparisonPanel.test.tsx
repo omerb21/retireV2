@@ -120,3 +120,41 @@ describe("ScenarioMonthlyComparisonPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("STAGE6_COMPARISON_RESPONSE_INVALID");
   });
 });
+
+
+it("distinguishes a partial source series from the retirement goal when saved pensions are omitted", async () => {
+  const r = result();
+  r.target_comparison_state = "BLOCKED";
+  Object.assign(r.monthly_rows[0], { target_comparison_state: "BLOCKED", target_gross_income_ils: null,
+    scenario_a_minus_target_gross_ils: null, scenario_b_minus_target_gross_ils: null,
+    blocker_codes: ["STAGE6_COMPARISON_SAVED_PENSION_OUTSIDE_CASHFLOW"] });
+  api.read.mockResolvedValue(r);
+  render(<ScenarioMonthlyComparisonPanel clientId={1} scenarios={drafts}/>);
+  await submit();
+  expect(await screen.findByText(/לכן לא מוצג פער מול היעד/)).toBeInTheDocument();
+  expect(screen.getByText(/מהזנה ידנית או מהמרת יתרה/)).toBeInTheDocument();
+  expect(screen.queryByText("-1500 ₪ (חוסר)")).toBeNull();
+  expect(screen.getAllByText("2000 ₪")).toHaveLength(2);
+});
+
+it("shows the authoritative target gaps with both saved pension source kinds present", async () => {
+  const r = result();
+  const saved = ["manual:one", "conversion:two"].map(source_id => ({
+    source_id, source_kind: "SAVED_PENSION" as const,
+    authority_fingerprint: H, source_state: "READY" as const,
+  }));
+  r.scenario_a.sources.push(...saved);
+  r.scenario_b.sources.push(...saved);
+  r.shared_source_ids = ["conversion:two", "manual:one"];
+  Object.assign(r.monthly_rows[0], {scenario_a_gross_income_ils: "2981.77",
+    scenario_b_gross_income_ils: "2983.77", scenario_b_minus_a_gross_ils: "2",
+    target_gross_income_ils: "1300", scenario_a_minus_target_gross_ils: "1681.77",
+    scenario_b_minus_target_gross_ils: "1683.77"});
+  api.read.mockResolvedValue(r);
+  render(<ScenarioMonthlyComparisonPanel clientId={1} scenarios={drafts}/>);
+  await submit();
+  expect(await screen.findByText("2981.77 ₪")).toBeInTheDocument();
+  expect(screen.getByText("2983.77 ₪")).toBeInTheDocument();
+  expect(screen.getByText("1681.77 ₪ (עודף)")).toBeInTheDocument();
+  expect(screen.getByText("1683.77 ₪ (עודף)")).toBeInTheDocument();
+});

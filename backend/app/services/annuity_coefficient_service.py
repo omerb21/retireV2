@@ -31,7 +31,8 @@ def coefficient(product, profile, pension_start_date: date, *, retirement_age=No
     age = retirement_age if retirement_age is not None else 67
     if birth:
         age = pension_start_date.year - birth.year - ((pension_start_date.month, pension_start_date.day) < (birth.month, birth.day))
-    year = target_year if target_year is not None else date.today().year
+    # V1 defaults to the year the pension starts, not the year the request runs.
+    year = target_year if target_year is not None else pension_start_date.year
     keys = {"product_type": product.product_type, "start_date": product.start_date.isoformat() if product.start_date else None,
             "sex": sex, "age": age, "company_name": company_name, "option_name": option_name,
             "survivors_option": survivors_option or "תקנוני", "spouse_age_diff": spouse_age_diff, "target_year": year}

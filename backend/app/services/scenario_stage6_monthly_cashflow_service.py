@@ -217,7 +217,9 @@ def _source_dates(source: dict) -> tuple[date | None, date | None]:
 
 
 def _cashflow_extension(*, client_id: int, scenario_id: str,
-                        start_month: str, end_month: str):
+                        start_month: str, end_month: str,
+                        saved_sources: tuple[dict, ...] = (),
+                        delegated_income_ids: frozenset[str] = frozenset()):
     months = _months(start_month, end_month)
 
     def build(db, pair: dict) -> dict:
@@ -294,12 +296,14 @@ def _cashflow_extension(*, client_id: int, scenario_id: str,
             PensionIncomeResolution.client_id == client_id,
         ).order_by(PensionIncomeResolution.income_id)))
         resolution_by_income = {row.income_id: row for row in resolutions}
+        recurring_rows = [row for row in recurring_rows if f"income:{row.id}" not in delegated_income_ids]
         recurring_sources = [
             _recurring_source(row, resolution_by_income.get(row.id))
             for row in recurring_rows
         ]
         _flag_unresolved_recurring_identity(recurring_rows, recurring_sources)
         sources.extend(recurring_sources)
+        sources.extend(saved_sources)
         sources.sort(key=lambda source: source["source_id"])
         if len({source["source_id"] for source in sources}) != len(sources):
             raise ScenarioSnapshotError("STAGE6_CASHFLOW_SOURCE_IDENTITY_DUPLICATE")
@@ -331,6 +335,11 @@ def _cashflow_extension(*, client_id: int, scenario_id: str,
                     blockers.add(
                         f'{source["source_id"]}:STAGE6_CASHFLOW_PARTIAL_MONTH_PRORATION_UNDEFINED'
                     )
+                    continue
+                if source["source_kind"] == "SAVED_PENSION" and date.fromisoformat(
+                    source["source_reference_date"]
+                ) > month:
+                    blockers.add(f'{source["source_id"]}:STAGE6_CASHFLOW_SAVED_PENSION_BEFORE_AMOUNT_DATE')
                     continue
                 contributions.append({
                     "source_id": source["source_id"],
@@ -467,7 +476,7 @@ def validate_monthly_cashflow_result(value, *, client_id: int, scenario_id: str,
         source_id = source["source_id"]
         if (
             not isinstance(source_id, str) or not source_id or source_id in source_map
-            or source["source_kind"] not in {"CALCULATED_PENSION", "KNOWN_RECURRING_INCOME"}
+            or source["source_kind"] not in {"CALCULATED_PENSION", "KNOWN_RECURRING_INCOME", "SAVED_PENSION"}
             or not isinstance(source["label"], str) or not source["label"]
             or not isinstance(source["authority_fingerprint"], str)
             or not HASH.fullmatch(source["authority_fingerprint"])
@@ -488,6 +497,14 @@ def validate_monthly_cashflow_result(value, *, client_id: int, scenario_id: str,
                 or (source["source_state"] == "READY"
                     and source["price_basis"] != "NOMINAL_UNINDEXED")
             ):
+                return False
+        elif source["source_kind"] == "SAVED_PENSION":
+            if (source["decision_id"] is not None or source["recurring_income_id"] is not None
+                    or not re.fullmatch(r"(?:manual|conversion):[^:]+", source_id)
+                    or source["end_date"] is not None
+                    or (source["source_state"] == "READY" and (
+                        source["price_basis"] != "STATED_NOMINAL_NO_INDEXATION"
+                        or source["start_date"] is None or source["source_reference_date"] is None))):
                 return False
         elif (
             source["decision_id"] is not None
@@ -552,9 +569,14 @@ def validate_monthly_cashflow_result(value, *, client_id: int, scenario_id: str,
                 or item["amount_monthly_gross_ils"] != source["monthly_amount_gross_ils"]
                 or item["contribution_state"] not in {"KNOWN", "CALCULATED"}
                 or (item["contribution_state"] == "KNOWN")
-                   != (item["source_kind"] == "KNOWN_RECURRING_INCOME")
+                   != (item["source_kind"] != "CALCULATED_PENSION")
             ):
                 return False
+            if source["source_kind"] == "SAVED_PENSION":
+                month = date.fromisoformat(row["month"] + "-01")
+                if (date.fromisoformat(source["start_date"]) > month
+                        or date.fromisoformat(source["source_reference_date"]) > month):
+                    return False
             contribution_ids.add(item["source_id"])
             (known if item["contribution_state"] == "KNOWN" else calculated).append(
                 item["amount_monthly_gross_ils"]
@@ -564,6 +586,14 @@ def validate_monthly_cashflow_result(value, *, client_id: int, scenario_id: str,
             or row["calculated_pension_subtotal_ils"] != _money_sum(calculated)
         ):
             return False
+        if row["cashflow_state"] == "COMPLETE":
+            month = date.fromisoformat(row["month"] + "-01")
+            for source in source_map.values():
+                if source["source_kind"] != "SAVED_PENSION":
+                    continue
+                start = date.fromisoformat(source["start_date"]) if source["start_date"] else None
+                if _month_contains(month, start, None) and source["source_id"] not in contribution_ids:
+                    return False
         expected_total = _money_sum(known + calculated)
         if row["cashflow_state"] == "COMPLETE":
             if row["blocker_codes"] or row["gross_income_total_ils"] != expected_total:
@@ -585,6 +615,17 @@ def validate_monthly_cashflow_result(value, *, client_id: int, scenario_id: str,
     return hmac.compare_digest(value["cashflow_fingerprint"], expected_fingerprint)
 
 
+def build_complete_monthly_series_in_snapshot(db, pair, *, client_id: int,
+                                            scenario_id: str, start_month: str,
+                                            end_month: str) -> dict:
+    """Build the same dated source series used by two-alternative comparison."""
+    from app.services.scenario_saved_pension_comparison import saved_pension_series_inputs
+    shared, delegated = saved_pension_series_inputs(db, client_id)
+    return _cashflow_extension(client_id=client_id, scenario_id=scenario_id,
+        start_month=start_month, end_month=end_month, saved_sources=shared,
+        delegated_income_ids=delegated)(db, pair)
+
+
 def build_scenario_monthly_cashflow(factory, *, client_id: int,
                                     scenario_id: str, start_month: str,
                                     end_month: str) -> dict:
@@ -596,8 +637,8 @@ def build_scenario_monthly_cashflow(factory, *, client_id: int,
     try:
         return build_manifest_candidate_snapshot(
             factory, client_id=client_id, scenario_id=scenario_id,
-            _snapshot_extension=_cashflow_extension(
-                client_id=client_id, scenario_id=scenario_id,
+            _snapshot_extension=lambda db, pair: build_complete_monthly_series_in_snapshot(
+                db, pair, client_id=client_id, scenario_id=scenario_id,
                 start_month=start_month, end_month=end_month,
             ),
         )

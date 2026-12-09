@@ -20,6 +20,8 @@ const blockerText: Record<string, string> = {
   STAGE6_COMPARISON_TARGET_OUTSIDE_COMPARABLE_MONTH: "פער מול היעד מוצג רק בחודש היעד הקנוני.",
   STAGE6_COMPARISON_TARGET_MONTH_INCOMPLETE: "חודש היעד חסום באחת החלופות.",
   STAGE6_COMPARISON_TARGET_NOT_READY: "יעד ההכנסה טרם אושר או התיישן.",
+  STAGE6_COMPARISON_SAVED_PENSION_UNAVAILABLE: "אין סכום ברוטו חודשי תקף לאחת הקצבאות השמורות בתקופה זו.",
+  STAGE6_COMPARISON_SAVED_PENSION_OUTSIDE_CASHFLOW: "ההשוואה אינה כוללת את הקצבאות השמורות בתיק, לכן לא מוצג פער מול היעד.",
   STAGE6_COMPARISON_PRICE_AUTHORITY_UNAVAILABLE: "אין ראיית סמכות מאושרת לבסיס המחירים של המקורות.",
   STAGE6_COMPARISON_PRICE_AUTHORITY_STALE: "ראיית בסיס המחירים אינה תואמת ליעד המעודכן.",
   STAGE6_COMPARISON_SOURCE_PRICE_AUTHORITY_UNRESOLVED: "לפחות הכנסה שוטפת אחת אינה מוכחת בת השוואה במחירי מועד היעד.",
@@ -47,7 +49,7 @@ function validIdentity(value: ScenarioMonthlyComparison["scenario_a"], id: strin
   return value?.scenario_id === id && value.scenario_version === version
     && HASH.test(value.manifest_fingerprint) && HASH.test(value.cashflow_fingerprint)
     && Array.isArray(value.sources) && value.sources.every(source => source && source.source_id
-      && ["CALCULATED_PENSION", "KNOWN_RECURRING_INCOME"].includes(source.source_kind)
+      && ["CALCULATED_PENSION", "KNOWN_RECURRING_INCOME", "SAVED_PENSION"].includes(source.source_kind)
       && HASH.test(source.authority_fingerprint) && ["READY", "BLOCKED"].includes(source.source_state));
 }
 
@@ -210,8 +212,8 @@ export function ScenarioMonthlyComparisonPanel({ clientId, scenarios }: Props) {
   const bName = available.find(item => item.scenario_id === scenarioB)?.name ?? "חלופה ב׳";
   return <section aria-label="השוואת תזרים בין חלופות">
     <h3>השוואת תזרים חודשי בין חלופות</h3>
-    <p className="professional-workspace__boundary">ההשוואה היא ברוטו בלבד ומחושבת בשרת מתוך Snapshot קנוני אחד.
-      היא אינה כוללת מס, נטו, NPV, תשואה, הצמדה, המלצה או בדיקת מימון.</p>
+    <p className="professional-workspace__boundary">ההשוואה היא בברוטו. קצבאות שמורות מהזנה ידנית או מהמרת יתרה נכללות פעם אחת, כשהסכום החודשי ומועד תחילת הקצבה ידועים.
+      בחודש שחסר בו סכום תקף לא מוצג סך הכנסות.</p>
     <div className="professional-workspace__grid">
       <label>חלופה א׳ <select value={scenarioA} disabled={busy}
         onChange={event => invalidate(() => setScenarioA(event.target.value))}>

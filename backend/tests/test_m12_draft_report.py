@@ -192,3 +192,25 @@ def test_491_case9_report_includes_all_plans_without_inventing_receipts(monkeypa
         assert expected in combined, expected
     assert combined.count("2.5%") == 1
     db.commit.assert_not_called()
+
+
+def test_pdf_reviewed_income_is_localized_without_promoting_it_to_verified():
+    assert _he("reviewed") == "נבדק"
+    assert _he("verified") == "אומת"
+
+
+@pytest.mark.parametrize(("state", "row", "blockers", "expected", "amount"), [
+    ("NONBINDING_GROSS", {"month": "2040-01", "cashflow_state": "COMPLETE", "gross_income_total_ils": "0.00"}, [], "COMPLETE", "0.00"),
+    ("NONBINDING_GROSS", {"month": "2040-02", "cashflow_state": "COMPLETE", "gross_income_total_ils": "1999.00"}, [], "UNAVAILABLE", None),
+    ("NONBINDING_GROSS", {"month": "2040-01", "cashflow_state": "PARTIAL", "gross_income_total_ils": "1999.00"}, [], "UNAVAILABLE", None),
+    ("BLOCKED", None, ["income:1:STAGE6_CASHFLOW_PARTIAL_MONTH_PRORATION_UNDEFINED"], "PARTIAL_MONTH", None),
+    ("BLOCKED", None, ["UNIFIED_BASE_NOT_CURRENT"], "UNAVAILABLE", None),
+])
+def test_selected_month_projects_only_canonical_complete_gross(state, row, blockers, expected, amount):
+    from app.api.m12_draft_report_routes import _month_display
+
+    doc = {"unified_financial_results": {"domains": {"monthly_cashflow": {
+        "state": state, "result": {"monthly_rows": [row]} if row else None,
+        "blockers": blockers,
+    }}}}
+    assert _month_display(doc, "2040-01") == {"month": "2040-01", "state": expected, "gross_ils": amount}

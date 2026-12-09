@@ -16,9 +16,12 @@ from app.services.scenario_draft_service import read as read_scenario
 from app.services.scenario_severance_planning_service import read_choices as read_severance_choices
 from app.services.scenario_draft_service import DraftError
 from app.services.scenario_specific_assumptions_service import _previous as _scenario_assumptions
+from app.services.m12_fixation_summary import saved_pension_summary, fixation_display
 
 
-def build_with_unified_financial_evidence(db: Session, client_id: int) -> dict:
+def build_with_unified_financial_evidence(
+    db: Session, client_id: int, *, month: str | None = None,
+) -> dict:
     """M12 preview and admitted results from one PG read-only snapshot.
 
     The existing M12 endpoint owns the request's transaction. Establish its
@@ -29,7 +32,14 @@ def build_with_unified_financial_evidence(db: Session, client_id: int) -> dict:
         raise DraftError("M12_UNIFIED_REQUIRES_POSTGRESQL", 409)
     db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
     with db.no_autoflush:
-        draft = build(db, client_id)
+        summary, displayed_pension_aliases = saved_pension_summary(db, client_id)
+        draft = build(db, client_id, displayed_pension_aliases=displayed_pension_aliases)
+        draft["fixation_summary"] = summary
+        # A manually entered pension is not a holding or a capital asset. Do
+        # not imply that there is no pension when the client has a saved source.
+        if summary["saved_pensions"] or summary["source_state"] == "UNAVAILABLE":
+            draft["warnings"] = [warning for warning in draft["warnings"]
+                                  if warning != "לא קיימים בתיק מוצרים פנסיוניים או נכסי הון להצגה."]
         preferred = draft.get("preferred")
         if not preferred or preferred.get("outdated"):
             return draft
@@ -45,7 +55,7 @@ def build_with_unified_financial_evidence(db: Session, client_id: int) -> dict:
                 db, client_id, scenario_id, None,
                 snapshot_extension=lambda db_, pair: _assemble_bound(
                     db_, pair, client_id, scenario_id,
-                    start_month=None, end_month=None,
+                    start_month=month, end_month=month,
                 ),
             )
         except ScenarioSnapshotError:
@@ -147,6 +157,10 @@ def attach_unified_financial_evidence(draft: dict, bound: dict) -> dict:
                 or withdrawal.get("execution_allowed") is not False):
             raise DraftError("M12_WITHDRAWAL_SIMULATION_IDENTITY_INVALID", 409)
     out = deepcopy(draft)
+    if "fixation_summary" in out:
+        out["fixation_summary"]["simulation"] = fixation_display(
+            domains["fixation_tax"], identity, base.get("manifest_fingerprint"),
+        )
     out["unified_financial_results"] = {
         "scenario_id": identity["scenario_id"],
         "scenario_version": identity["scenario_version"],
@@ -183,7 +197,8 @@ def _value(value):
     return value
 
 
-def build(db: Session, client_id: int) -> dict:
+def build(db: Session, client_id: int, *,
+          displayed_pension_aliases: frozenset[str] = frozenset()) -> dict:
     client = db.get(Client, client_id)
     if client is None:
         raise DraftError("CLIENT_NOT_FOUND", 404)
@@ -291,7 +306,7 @@ def build(db: Session, client_id: int) -> dict:
             "name": i.description, "amount": _value(i.amount),
             "frequency": i.frequency, "amount_basis": i.amount_basis,
             "verification": i.verification_state,
-        } for i in incomes],
+        } for i in incomes if f"income:{i.id}" not in displayed_pension_aliases],
         "expenses": [{
             "name": e.description, "amount": _value(e.amount),
             "frequency": e.frequency, "verification": e.verification_state,

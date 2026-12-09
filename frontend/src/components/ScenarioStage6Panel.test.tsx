@@ -708,3 +708,22 @@ it("keeps detailed professional inputs closed until the user opens them", async 
   expect(advanced.open).toBe(true);
   expect(await screen.findByRole("button", { name: "בדוק אומדן קצבה" })).toBeTruthy();
 });
+
+
+it("shows saved pension from its first complete month in single-scenario cashflow", async () => {
+  mock.list.mockResolvedValue([election]);
+  const v = cashflow();
+  v.sources.unshift({...v.sources[1], source_id:"manual:saved", source_kind:"SAVED_PENSION",
+    recurring_income_id:null, label:"קצבה שמורה", monthly_amount_gross_ils:"777.77",
+    source_reference_date:"2026-10-01"});
+  v.monthly_rows[1].contributions.push({source_id:"manual:saved",source_kind:"SAVED_PENSION",
+    amount_monthly_gross_ils:"777.77",contribution_state:"KNOWN"});
+  Object.assign(v.monthly_rows[1],{known_income_subtotal_ils:"1977.77",gross_income_total_ils:"1982.77"});
+  mock.cashflow.mockResolvedValue(v);
+  render(<ScenarioStage6Panel clientId={1} scenario={scenario} onSaved={vi.fn()}/>);
+  fireEvent.change(await screen.findByLabelText("חודש סיום התזרים"), { target: { value: "10/2026" } });
+  fireEvent.click(screen.getByRole("button", { name: "חשב תזרים חודשי מבוקר" }));
+  expect(await screen.findByText("1982.77 ₪")).toBeInTheDocument();
+  expect(screen.getByText(/קצבה שמורה: 777.77 ₪ ברוטו/)).toBeInTheDocument();
+  expect(screen.queryByText("782.77 ₪")).toBeNull();
+});

@@ -30,6 +30,13 @@ export interface M12Draft {
   pension_products: Array<{name: string; type: string; provider: string | null;
     reported_total: string | null; statement_date: string | null; verification: string;
     components?: Array<{component: string; balance: string}>}>;
+  fixation_summary?: {
+    source_state: "AVAILABLE" | "UNAVAILABLE";
+    saved_pensions: Array<{origin: "conversion" | "manual"; payer_name: string | null;
+      monthly_amount_ils: string | null; start_date: string | null}>;
+    simulation: {monthly_exemption_ceiling_ils: string; remaining_exempt_capital_ils: string;
+      exemption_rate_percent: string} | null;
+  };
   capital_assets: Array<{name: string; category: string; value: string | null;
     value_date: string | null; verification: string}>;
   incomes: Array<{name: string; amount: string; frequency: string;
@@ -46,6 +53,8 @@ export interface M12Draft {
   missing_information: Array<{label: string; status: string}>;
   warnings: string[];
   cashflow_results: null;
+  gross_month?: {month: string; state: "COMPLETE" | "PARTIAL_MONTH" | "UNAVAILABLE"; gross_ils: string | null};
+  preview_fingerprint?: string;
   calculation_traceability: "not_established" | "unified_snapshot_draft_only";
   unified_financial_results?: {
     scenario_id: string;
@@ -60,8 +69,9 @@ export interface M12Draft {
     net_income: { state: "BLOCKED"; result: null; blockers: string[] };
   };
 }
-export async function loadM12Draft(clientId: number, signal?: AbortSignal): Promise<M12Draft> {
-  const response = await apiFetch(buildApiUrl(`/clients/${clientId}/m12-draft`), {
+export async function loadM12Draft(clientId: number, signal?: AbortSignal, month?: string): Promise<M12Draft> {
+  const query = month ? "?" + new URLSearchParams({month}) : "";
+  const response = await apiFetch(buildApiUrl(`/clients/${clientId}/m12-draft${query}`), {
     method: "GET", signal,
   });
   if (!response.ok) throw new Error("לא ניתן לטעון את טיוטת התכנון.");
@@ -85,11 +95,23 @@ export async function loadM12Draft(clientId: number, signal?: AbortSignal): Prom
       throw new Error("נתוני התכנון אינם תואמים לחלופה המועדפת ולגרסתה.");
     }
   }
+  const gross = result.gross_month;
+  if (month && (!gross || gross.month !== month || !/^[0-9a-f]{64}$/.test(result.preview_fingerprint ?? "")
+      || (gross.state === "COMPLETE"
+          ? (typeof gross.gross_ils !== "string" || !/^[0-9]+(?:[.][0-9]+)?$/.test(gross.gross_ils)
+              || result.unified_financial_results?.domains.monthly_cashflow?.state !== "NONBINDING_GROSS")
+          : (!["PARTIAL_MONTH", "UNAVAILABLE"].includes(gross.state) || gross.gross_ils !== null)))) {
+    throw new Error("התזרים בטיוטה אינו תואם לחודש שנבחר.");
+  }
+  if (!month && (gross || result.preview_fingerprint)) throw new Error("לא נבחר חודש לתזרים.");
   return result;
 }
 
-export async function downloadM12DraftPdf(clientId: number): Promise<Blob> {
-  const response = await apiFetch(buildApiUrl(`/clients/${clientId}/m12-draft/pdf`), { method: "GET" });
+export async function downloadM12DraftPdf(clientId: number, month?: string, fingerprint?: string): Promise<Blob> {
+  if (month && !fingerprint) throw new Error("יש להפיק טיוטה לחודש שנבחר לפני הורדת PDF.");
+  const query = month ? "?" + new URLSearchParams({month, expected_fingerprint: fingerprint!}) : "";
+  const response = await apiFetch(buildApiUrl(`/clients/${clientId}/m12-draft/pdf${query}`), { method: "GET" });
+  if (month && response.status === 409) throw new Error("הנתונים השתנו מאז התצוגה המקדימה. יש להפיק את הטיוטה מחדש.");
   if (!response.ok || !response.headers.get("Content-Type")?.includes("application/pdf")) {
     throw new Error("הפקת PDF נכשלה.");
   }

@@ -24,7 +24,7 @@ _LABELS = {
     "private asset": "נכס פרטי", "monthly": "חודשי", "quarterly": "רבעוני",
     "annual": "שנתי", "gross": "ברוטו", "net": "נטו",
     "verified": "אומת", "unverified": "טרם אומת", "partially verified": "אומת חלקית",
-    "collected - not yet reviewed": "נאסף וטרם נבדק", "missing": "חסר",
+    "collected - not yet reviewed": "נאסף וטרם נבדק", "reviewed": "נבדק", "missing": "חסר",
     "open": "פתוח", "resolved": "נפתר", "needs_revalidation": "נדרשת בדיקה מחדש",
     "draft": "טיוטה", "pension": "קצבה", "capital_asset": "הקצאה לנכס הוני",
     "capitalization_planned": "היוון מתוכנן (ללא חישוב תקבול)",
@@ -115,6 +115,17 @@ def render_pdf(doc: dict) -> bytes:
     story += [_p("טיוטת תכנון פרישה",19),
               _p("מסמך עבודה בלבד. אין לראות בו תכנון סופי או אישור תקינות חישובים."),
               _p("מועד הפקה: "+_date(doc["generated_at"])+" "+doc["generated_at"][11:16]+" UTC")]
+    gross_month = doc.get("gross_month")
+    if gross_month:
+        section("הכנסה ברוטו בחודש שנבחר")
+        year, month = gross_month["month"].split("-")
+        if gross_month["state"] == "COMPLETE":
+            message = _money(gross_month["gross_ils"]) + " ברוטו. אומדן תכנוני, לפני מס."
+        elif gross_month["state"] == "PARTIAL_MONTH":
+            message = "חודש חלקי: אין אומדן ברוטו לחודש זה."
+        else:
+            message = "לא ניתן להציג אומדן ברוטו לחודש זה."
+        table(["חודש", "הכנסה ברוטו בחלופה המועדפת"], [[month + "/" + year, message]])
     client=doc["client"]
     retirement = ("תאריך "+_date(client["planned_retirement_date"]) if client["planned_retirement_date"]
                   else "גיל "+str(client["planned_retirement_age"])
@@ -134,6 +145,27 @@ def render_pdf(doc: dict) -> bytes:
     if component_rows:
         section("יתרות רכיבים מדווחות - ללא חישוב יתרה מצרפית")
         table(["מוצר", "רכיב", "יתרת רכיב ₪"], component_rows)
+    fixation = doc.get("fixation_summary")
+    if fixation and (fixation["saved_pensions"] or fixation["simulation"]
+                     or fixation["source_state"] == "UNAVAILABLE"):
+        section("סיכום קיבוע זכויות")
+        if fixation["source_state"] == "UNAVAILABLE":
+            story.append(_p("לא ניתן להציג את הקצבאות השמורות."))
+        if fixation["saved_pensions"]:
+            table(["קצבה שמורה", "מקור", "סכום חודשי", "תחילת קצבה"], [
+                [row["payer_name"], "המרת יתרה" if row["origin"] == "conversion" else "הזנה ידנית",
+                 _money(row["monthly_amount_ils"]), _date(row["start_date"])]
+                for row in fixation["saved_pensions"]
+            ])
+        simulation = fixation["simulation"]
+        if simulation:
+            table(["תקרת פטור חודשית בסימולציה", "יתרת הון פטור", "שיעור הפטור מתקרת הקצבה המזכה"], [[
+                _money(simulation["monthly_exemption_ceiling_ils"]),
+                _money(simulation["remaining_exempt_capital_ils"]),
+                simulation["exemption_rate_percent"] + "%",
+            ]])
+        else:
+            story.append(_p("לא חושב פטור לקצבה בטיוטה זו."))
     section("נכסי הון")
     table(["נכס","סוג","שווי ידוע ₪","מועד נתונים","אימות"],
           [[a["name"],_he(a["category"]),_money(a["value"]),_date(a["value_date"]),_he(a["verification"])]
@@ -146,11 +178,13 @@ def render_pdf(doc: dict) -> bytes:
     preferred=doc["preferred"]
     if preferred:
         story.append(_p(preferred["name"]+(" - נדרשת בדיקה מחדש" if preferred["outdated"] else "")))
-        story.append(_p("נימוק מקצועי: "+(preferred["rationale"] or "לא נרשם")))
+        rationale_label = "נימוק הבחירה הקודמת: " if preferred["outdated"] else "נימוק מקצועי: "
+        story.append(_p(rationale_label + (preferred["rationale"] or "לא נרשם")))
     else: story.append(_p("לא נבחרה חלופה מועדפת."))
+    preference_suffix = " (נבחרה בגרסה קודמת)" if preferred and preferred["outdated"] else " (מועדפת)"
     section("חלופות והחלטות")
     for scenario in doc["scenarios"]:
-        story.append(_p(scenario["name"]+(" (מועדפת)" if scenario["preferred"] else "")
+        story.append(_p(scenario["name"]+(preference_suffix if scenario["preferred"] else "")
                         +(" - מחייבת אימות" if scenario["status"]=="needs_revalidation" else "")))
         story.append(_p("מועד פרישה בחלופה: " + (_date(scenario.get("retirement_date")) if scenario.get("retirement_date") else "טרם נקבע")))
         table(["מוצר / מקור", "רכיב","החלטה","סכום שהוזן ₪","מועד","מצב"],
@@ -185,7 +219,7 @@ def render_pdf(doc: dict) -> bytes:
         section("תוצאות מאוחדות לחלופה - אומדן וראיות בלבד")
         story.append(_p("גרסת חלופה: " + str(unified["scenario_version"])))
         names = {
-            "pension_gross": "תחזית קצבה ברוטו",
+            "pension_gross": "תחזית קצבה ברוטו מהחלטות החלופה",
             "capital": "הקרנת הון עצמאי",
             "severance": "פיצויים ומענקים",
             "fixation_tax": "קיבוע זכויות ומס",
@@ -212,8 +246,8 @@ def render_pdf(doc: dict) -> bytes:
                 projection = value.get("projection")
                 if isinstance(projection, dict):
                     numeric = "הוקרנו " + str(len(projection.get("projected_sources", []))) + " נכסים עצמאיים"
-            if key == "monthly_cashflow" and isinstance(value, dict):
-                numeric = "שורות תזרים: " + str(len(value.get("monthly_rows", [])))
+            if key == "monthly_cashflow" and gross_month and gross_month["state"] == "COMPLETE":
+                numeric = "מוצג בראש הדוח לחודש שנבחר"
             if key == "fixation_tax" and isinstance(value, dict):
                 native = value.get("fixation_result")
                 if isinstance(native, dict) and native.get("monthly_exempt_pension") is not None:

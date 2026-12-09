@@ -214,3 +214,39 @@ def test_selected_month_projects_only_canonical_complete_gross(state, row, block
         "blockers": blockers,
     }}}}
     assert _month_display(doc, "2040-01") == {"month": "2040-01", "state": expected, "gross_ils": amount}
+
+
+@pytest.mark.parametrize("additional_blocker", [
+    "UNIFIED_ORPHAN_ELECTION", "UNIFIED_INCOME_TARGET_STALE", "UNIFIED_RETIREMENT_TARGET_DATE_MISSING",
+])
+def test_empty_allocation_cashflow_does_not_ignore_other_currentness_blockers(monkeypatch, additional_blocker):
+    from app.services import scenario_unified_engine_binding_service as svc
+
+    def fail_if_called(*_args, **_kw):
+        pytest.fail("unexpected gross execution for structurally blocked scenario")
+
+    monkeypatch.setattr(svc, "build_complete_monthly_series_in_snapshot", fail_if_called)
+    result = svc._cashflow(None, {"manifest": {"decisions": []}}, {
+        "identity": {"client_id": 7, "scenario_id": "empty", "scenario_version": 2, "scenario_status": "draft"},
+        "blockers": ["SCENARIO_DECISIONS_EMPTY_OR_INVALID", "UNIFIED_SOURCE_EVIDENCE_NOT_CONSISTENT",
+                     "UNIFIED_DECISIONS_MISSING", additional_blocker],
+    }, "2040-01", "2040-01")
+    assert result["state"] == "BLOCKED" and result["result"] is None
+
+
+def test_empty_allocation_without_any_admitted_income_is_not_displayed_as_zero(monkeypatch):
+    from app.services import scenario_unified_engine_binding_service as svc
+
+    monkeypatch.setattr(svc, "validate_monthly_cashflow_result", lambda *_a, **_kw: True)
+    monkeypatch.setattr(svc, "build_complete_monthly_series_in_snapshot", lambda *_a, **_kw: {
+        "manifest_fingerprint": "a"*64, "cashflow_state": "COMPLETE",
+        "monthly_rows": [{"month": "2040-01", "cashflow_state": "COMPLETE",
+                          "gross_income_total_ils": "0.00", "contributions": []}],
+    })
+    result = svc._cashflow(None, {"manifest": {"decisions": []}}, {
+        "identity": {"client_id": 7, "scenario_id": "empty", "scenario_version": 2, "scenario_status": "draft"},
+        "manifest_fingerprint": "a"*64,
+        "blockers": ["SCENARIO_DECISIONS_EMPTY_OR_INVALID", "UNIFIED_SOURCE_EVIDENCE_NOT_CONSISTENT",
+                     "UNIFIED_DECISIONS_MISSING"],
+    }, "2040-01", "2040-01")
+    assert result["state"] == "BLOCKED" and result["result"] is None

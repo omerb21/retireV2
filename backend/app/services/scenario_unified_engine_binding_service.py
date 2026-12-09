@@ -132,7 +132,19 @@ def _cashflow(db, pair, base, start_month, end_month):
     client_id, scenario_id, version = (
         identity["client_id"], identity["scenario_id"], identity["scenario_version"],
     )
-    if base["blockers"]:
+    # An empty active draft has no allocation to admit, not a stale one.
+    # It can still have independent reported/saved income. Keep all other
+    # base blockers (orphans, stale sources, dates or target) intact.
+    income_only = (
+        identity["scenario_status"] == "draft"
+        and pair["manifest"]["decisions"] == []
+        and set(base["blockers"]) == {
+            "SCENARIO_DECISIONS_EMPTY_OR_INVALID",
+            "UNIFIED_SOURCE_EVIDENCE_NOT_CONSISTENT",
+            "UNIFIED_DECISIONS_MISSING",
+        }
+    )
+    if base["blockers"] and not income_only:
         return _bound_domain(
             state="BLOCKED", blockers=["UNIFIED_BASE_NOT_CURRENT"],
             producer=CASHFLOW_CONTRACT,
@@ -157,6 +169,9 @@ def _cashflow(db, pair, base, start_month, end_month):
     if any(row["cashflow_state"] != "COMPLETE" or
            row["gross_income_total_ils"] is None
            for row in result["monthly_rows"]):
+        return _bound_domain(state="BLOCKED", blockers=["CASHFLOW_MONTH_INCOMPLETE"],
+                             producer=CASHFLOW_CONTRACT)
+    if income_only and not any(row["contributions"] for row in result["monthly_rows"]):
         return _bound_domain(state="BLOCKED", blockers=["CASHFLOW_MONTH_INCOMPLETE"],
                              producer=CASHFLOW_CONTRACT)
     # The canonical Stage 6 producer already deduplicates source identities

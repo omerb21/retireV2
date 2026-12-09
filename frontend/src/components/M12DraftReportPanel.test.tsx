@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { M12DraftReportPanel } from "./M12DraftReportPanel";
@@ -133,14 +133,21 @@ it.each(["conversion", "manual"] as const)("renders saved %s pension and only a 
   });
   render(<M12DraftReportPanel clientId={7} />);
   fireEvent.click(screen.getByRole("button", {name:"הפק טיוטת תכנון פרישה"}));
-  expect(await screen.findByRole("heading", {name:"סיכום קיבוע זכויות"})).toBeInTheDocument();
+  expect(await screen.findByRole("heading", {name:"קצבאות שמורות"})).toBeInTheDocument();
   expect(screen.getByText(origin === "conversion" ? "המרת יתרה" : "הזנה ידנית")).toBeInTheDocument();
   expect(screen.getByText("6,000 ₪")).toBeInTheDocument();
   expect(screen.getByText("01/01/2026")).toBeInTheDocument();
   expect(screen.getByText("לא חושב פטור לקצבה בטיוטה זו.")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", {name:"קיבוע זכויות: תוצאת סימולציה"})).toBeNull();
   expect(screen.queryByText(/57[.]5%/)).toBeNull();
   fireEvent.click(screen.getByRole("button", {name:"הפק טיוטת תכנון פרישה"}));
   expect(await screen.findByText("57.5%")).toBeInTheDocument();
+  const saved = screen.getByRole("region", {name:"קצבאות שמורות"});
+  const simulated = screen.getByRole("region", {name:"קיבוע זכויות: תוצאת סימולציה"});
+  expect(saved).toHaveTextContent("6,000 ₪");
+  expect(saved).not.toHaveTextContent("57.5%");
+  expect(simulated).toHaveTextContent("57.5%");
+  expect(simulated).not.toHaveTextContent("קצבת בדיקה");
   expect(screen.getByText("5,422.25 ₪")).toBeInTheDocument();
   expect(screen.getByText("976,005 ₪")).toBeInTheDocument();
   expect(screen.queryByText("לא חושב פטור לקצבה בטיוטה זו.")).toBeNull();
@@ -204,4 +211,29 @@ it("passes the selected month and preview fingerprint to the PDF and clears stal
   load.mockResolvedValue({...content, gross_month: {month:"2040-02", state:"PARTIAL_MONTH", gross_ils:null}});
   fireEvent.click(screen.getByRole("button", {name: "הפק טיוטת תכנון פרישה"}));
   expect(await screen.findByText("חודש חלקי: אין אומדן ברוטו לחודש זה.")).toBeInTheDocument();
+});
+
+it("separates counts of each planning action from monetary outcomes", async () => {
+  const decision = {component:"תגמולי_עובד_אחרי_2000", declared_amount:"4200.00", validation_state:"unverified"};
+  load.mockResolvedValue({
+    client:{name:"תיק לבדיקה"}, pension_products:[], capital_assets:[], incomes:[], expenses:[],
+    scenarios:[
+      {scenario_id:"planned",name:"חלופה עם הקצאות",preferred:true,status:"draft",version:1,
+        decisions:[{...decision,action:"pension"},{...decision,action:"capitalization_planned"}]},
+      {scenario_id:"empty",name:"חלופה ללא הקצאות",preferred:false,status:"draft",version:1,decisions:[]},
+    ],
+    preferred:null, assumptions:[], missing_information:[], warnings:[],
+  });
+  render(<M12DraftReportPanel clientId={7} />);
+  fireEvent.click(screen.getByRole("button", {name:"הפק טיוטת תכנון פרישה"}));
+  const section=await screen.findByRole("region",{name:"השוואת החלטות תכנון בין החלופות"});
+  const table=within(section).getByRole("table");
+  const [, withDecisions, withoutDecisions]=within(table).getAllByRole("row");
+  expect(within(withDecisions).getAllByRole("cell").map(c=>c.textContent))
+    .toEqual(["חלופה עם הקצאות (מועדפת)","2","1","0","1"]);
+  expect(within(withoutDecisions).getAllByRole("cell").map(c=>c.textContent))
+    .toEqual(["חלופה ללא הקצאות","0","0","0","0"]);
+  expect(section).not.toHaveTextContent("₪");
+  expect(section).not.toHaveTextContent("תוצאה כספית מאומתת");
+  expect(within(section).getByText("הטבלה מציגה מספר החלטות, לא סכומי קצבה או הון.")).toBeInTheDocument();
 });
